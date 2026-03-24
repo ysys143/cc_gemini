@@ -1,4 +1,0 @@
-{"t":0,"agent":"a1b4d16","agent_type":"Explore","event":"agent_start","parent_mode":"none"}
-{"t":0,"agent":"a1b4d16","agent_type":"Explore","event":"agent_stop","success":true,"duration_ms":74488}
-{"t":0,"agent":"a273b0d","agent_type":"Plan","event":"agent_start","parent_mode":"none"}
-{"t":0,"agent":"a273b0d","agent_type":"Plan","event":"agent_stop","success":true,"duration_ms":130724}

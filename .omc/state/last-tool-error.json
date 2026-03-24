@@ -1,7 +1,0 @@
-{
-  "tool_name": "Read",
-  "tool_input_preview": "{\"file_path\":\"/Users/jaesolshin/Documents/GitHub/cc_gemini\"}",
-  "error": "EISDIR: illegal operation on a directory, read '/Users/jaesolshin/Documents/GitHub/cc_gemini'",
-  "timestamp": "2026-03-24T01:29:46.894Z",
-  "retry_count": 1
-}
