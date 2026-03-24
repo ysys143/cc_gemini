@@ -29,6 +29,31 @@
   },
   "customNotes": [],
   "directoryMap": {},
-  "hotPaths": [],
+  "hotPaths": [
+    {
+      "path": ".env",
+      "accessCount": 1,
+      "lastAccessed": 1774315793989,
+      "type": "file"
+    },
+    {
+      "path": ".cwf/sessions/260324-1010-490735e3.claude.md",
+      "accessCount": 1,
+      "lastAccessed": 1774315820153,
+      "type": "file"
+    },
+    {
+      "path": ".cwf/sessions/260324-1024-6f9a9adc.claude.md",
+      "accessCount": 1,
+      "lastAccessed": 1774315826282,
+      "type": "file"
+    },
+    {
+      "path": "",
+      "accessCount": 1,
+      "lastAccessed": 1774315862776,
+      "type": "directory"
+    }
+  ],
   "userDirectives": []
 }
