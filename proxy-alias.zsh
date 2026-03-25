@@ -32,13 +32,15 @@ claude-code-proxy() {
 
 # ── claude: Anthropic Max direct + proxy provider flags ───────────────────
 claude() {
+  local args=()
+  local proxy_model=""
+
   for arg in "$@"; do
     case "$arg" in
       --yolo) args+=("--dangerously-skip-permissions") ;;
-      -2) config_dir="$HOME/.claude-2" ;;
-      -3) config_dir="$HOME/.claude-3" ;;
       -y) args+=("--dangerously-skip-permissions") ;;
       -c) args+=("--continue") ;;
+      -g) proxy_model="gemini-3.1-pro-preview" ;;
       -*)
         local resolved
         resolved=$("$_CCP_BIN" --model-for "${arg#-}" 2>/dev/null)
@@ -51,9 +53,8 @@ claude() {
             case "$ch" in
               y) args+=("--dangerously-skip-permissions") ;;
               c) args+=("--continue") ;;
-              2) config_dir="$HOME/.claude-2" ;;
-              3) config_dir="$HOME/.claude-3" ;;
-              1|n) ;;
+              g) proxy_model="gemini-3.1-pro-preview" ;;
+              1|2|3|n) ;;
               *)
                 local r
                 r=$("$_CCP_BIN" --model-for "$ch" 2>/dev/null)
@@ -68,19 +69,11 @@ claude() {
   done
 
   if [[ -n "$proxy_model" ]]; then
-    if [[ -n "$config_dir" ]]; then
-      CLAUDE_CONFIG_DIR="$config_dir" CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
-    else
-      CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
-    fi
+    CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
   else
     local unset_flags=(-u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_MODEL -u ANTHROPIC_API_KEY)
     [[ -z "$CCTRACE_PROXY" ]] && unset_flags+=(-u ANTHROPIC_BASE_URL)
-    if [[ -n "$config_dir" ]]; then
-      CLAUDE_CONFIG_DIR="$config_dir" env "${unset_flags[@]}" command claude "${args[@]}"
-    else
-      env "${unset_flags[@]}" command claude "${args[@]}"
-    fi
+    env "${unset_flags[@]}" command claude "${args[@]}"
   fi
 }
 
