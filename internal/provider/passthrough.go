@@ -11,6 +11,7 @@ import (
 
 // PassthroughProvider forwards requests to an Anthropic-compatible API endpoint.
 // authScheme: "bearer" (default) or "x-api-key" (for native Anthropic API).
+// forwardAuth: forward original auth headers from the incoming request (e.g. Max subscription).
 type PassthroughProvider struct {
 	name        string
 	baseURL     string
@@ -18,6 +19,7 @@ type PassthroughProvider struct {
 	models      []string
 	authScheme  string // "bearer" | "x-api-key"
 	skipInject  bool   // skip SystemInjection (e.g. native Anthropic)
+	forwardAuth bool   // pass through original Authorization/x-api-key headers as-is
 }
 
 func NewPassthrough(name, baseURL, apiKey string, models []string) *PassthroughProvider {
@@ -26,6 +28,10 @@ func NewPassthrough(name, baseURL, apiKey string, models []string) *PassthroughP
 
 func NewPassthroughXAPIKey(name, baseURL, apiKey string, models []string) *PassthroughProvider {
 	return &PassthroughProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models, authScheme: "x-api-key", skipInject: true}
+}
+
+func NewPassthroughForwardAuth(name, baseURL string, models []string) *PassthroughProvider {
+	return &PassthroughProvider{name: name, baseURL: baseURL, models: models, authScheme: "x-api-key", skipInject: true, forwardAuth: true}
 }
 
 func (p *PassthroughProvider) Name() string     { return p.name }
@@ -44,13 +50,22 @@ func (p *PassthroughProvider) Handle(w http.ResponseWriter, r *http.Request, bod
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", "2023-06-01")
-	if p.authScheme == "x-api-key" {
-		req.Header.Set("x-api-key", p.apiKey)
+	if p.forwardAuth {
+		// Forward original auth headers from Claude Code (e.g. Max subscription bearer token)
+		for _, h := range []string{"Authorization", "x-api-key", "anthropic-beta"} {
+			if v := r.Header.Get(h); v != "" {
+				req.Header.Set(h, v)
+			}
+		}
 	} else {
-		req.Header.Set("Authorization", "Bearer "+p.apiKey)
-	}
-	if v := r.Header.Get("anthropic-beta"); v != "" {
-		req.Header.Set("anthropic-beta", v)
+		if p.authScheme == "x-api-key" {
+			req.Header.Set("x-api-key", p.apiKey)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+p.apiKey)
+		}
+		if v := r.Header.Get("anthropic-beta"); v != "" {
+			req.Header.Set("anthropic-beta", v)
+		}
 	}
 
 	client := &http.Client{}

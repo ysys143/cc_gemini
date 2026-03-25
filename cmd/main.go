@@ -32,6 +32,12 @@ func main() {
 
 	var providers []provider.Provider
 	for _, pc := range cfg.Providers {
+		// anthropic provider uses forward-auth (no API key needed)
+		if pc.Type == "anthropic" {
+			providers = append(providers, provider.NewPassthroughForwardAuth(pc.Name, pc.BaseURL, pc.Models))
+			log.Printf("registered anthropic provider (forward-auth): %s (%d models)", pc.Name, len(pc.Models))
+			continue
+		}
 		apiKey := os.Getenv(pc.APIKeyEnv)
 		if apiKey == "" {
 			log.Printf("warning: %s not set, skipping provider %s", pc.APIKeyEnv, pc.Name)
@@ -44,9 +50,6 @@ func main() {
 		case "passthrough":
 			providers = append(providers, provider.NewPassthrough(pc.Name, pc.BaseURL, apiKey, pc.Models))
 			log.Printf("registered passthrough provider: %s (%d models)", pc.Name, len(pc.Models))
-		case "anthropic":
-			providers = append(providers, provider.NewPassthroughXAPIKey(pc.Name, pc.BaseURL, apiKey, pc.Models))
-			log.Printf("registered anthropic provider: %s (%d models)", pc.Name, len(pc.Models))
 		case "openai":
 			if pc.AuthFile != "" {
 				providers = append(providers, provider.NewOpenAIWithOAuth(pc.Name, pc.BaseURL, apiKey, pc.AuthFile, pc.Models))
