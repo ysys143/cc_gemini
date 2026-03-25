@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cc-proxy/internal/ccp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -24,19 +25,27 @@ type Config struct {
 }
 
 func Load() (*Config, error) {
-	// providers.json: same dir as this file's module root
-	_, filename, _, _ := runtime.Caller(0)
-	root := filepath.Join(filepath.Dir(filename), "..", "..")
-	path := filepath.Join(root, "providers.json")
+	var data []byte
+	var err error
 
-	data, err := os.ReadFile(path)
+	// 1) ~/.ccp/config.json
+	ccpConfig := ccp.ConfigFile()
+	data, err = os.ReadFile(ccpConfig)
+
+	// 2) Fallback: source dir providers.json (via runtime.Caller)
 	if err != nil {
-		return nil, fmt.Errorf("providers.json: %w", err)
+		_, filename, _, _ := runtime.Caller(0)
+		root := filepath.Join(filepath.Dir(filename), "..", "..")
+		path := filepath.Join(root, "providers.json")
+		data, err = os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("config not found at %s or %s", ccpConfig, path)
+		}
 	}
 
 	var providers []ProviderConfig
 	if err := json.Unmarshal(data, &providers); err != nil {
-		return nil, fmt.Errorf("providers.json parse: %w", err)
+		return nil, fmt.Errorf("config parse: %w", err)
 	}
 
 	port := 9099

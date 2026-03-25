@@ -2,6 +2,7 @@ package dump
 
 import (
 	"bytes"
+	"cc-proxy/internal/ccp"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -9,39 +10,42 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 )
 
-var (
-	enabled  bool
-	dumpsDir string
-	once     sync.Once
-)
+var enabled bool
 
 func init() {
-	once.Do(func() {
-		enabled = os.Getenv("CC_PROXY_DUMP") == "1"
-		dumpsDir = os.Getenv("CC_PROXY_DUMP_DIR")
-		if dumpsDir == "" {
-			dumpsDir = filepath.Join(".", "dumps")
-		}
-		if enabled {
-			os.MkdirAll(dumpsDir, 0755)
-			log.Printf("dump: enabled → %s", dumpsDir)
-		}
-	})
+	enabled = os.Getenv("CC_PROXY_DUMP") == "1"
+	if enabled {
+		log.Printf("dump: enabled")
+	}
 }
 
 // Enabled returns whether dump capture is active.
 func Enabled() bool { return enabled }
 
+// ExtractSessionID extracts the session ID from the x-api-key header.
+// Format: "ccp:{session-id}" → returns session-id.
+// Falls back to "_default" if no ccp: prefix found.
+func ExtractSessionID(r *http.Request) string {
+	key := r.Header.Get("X-Api-Key")
+	if key == "" {
+		key = r.Header.Get("Authorization")
+		key = strings.TrimPrefix(key, "Bearer ")
+	}
+	if strings.HasPrefix(key, "ccp:") {
+		return key[4:]
+	}
+	return "_default"
+}
+
 func timestamp() string {
 	return time.Now().UTC().Format("2006-01-02T150405.000")
 }
 
-func dumpJSON(name string, data interface{}) string {
-	path := filepath.Join(dumpsDir, name)
+func dumpJSON(dir, name string, data interface{}) string {
+	path := filepath.Join(dir, name)
 	b, err := json.MarshalIndent(data, "", "  ")
 	if err != nil {
 		log.Printf("dump: marshal error: %v", err)
@@ -73,7 +77,6 @@ func NewTeeResponseWriter(w http.ResponseWriter) *TeeResponseWriter {
 
 func (t *TeeResponseWriter) WriteHeader(code int) {
 	t.statusCode = code
-	// Snapshot headers at WriteHeader time
 	for k, v := range t.ResponseWriter.Header() {
 		t.headers[k] = v
 	}
@@ -91,15 +94,9 @@ func (t *TeeResponseWriter) Flush() {
 	}
 }
 
-// CapturedBytes returns all bytes written to the response.
-func (t *TeeResponseWriter) CapturedBytes() []byte { return t.buf.Bytes() }
-
-// CapturedStatus returns the HTTP status code.
-func (t *TeeResponseWriter) CapturedStatus() int { return t.statusCode }
-
-// CapturedHeaders returns snapshot of response headers.
+func (t *TeeResponseWriter) CapturedBytes() []byte    { return t.buf.Bytes() }
+func (t *TeeResponseWriter) CapturedStatus() int      { return t.statusCode }
 func (t *TeeResponseWriter) CapturedHeaders() http.Header {
-	// Also capture final headers if WriteHeader was never explicitly called
 	if len(t.headers) == 0 {
 		for k, v := range t.ResponseWriter.Header() {
 			t.headers[k] = v
@@ -108,34 +105,37 @@ func (t *TeeResponseWriter) CapturedHeaders() http.Header {
 	return t.headers
 }
 
-// SaveRequest dumps the request body to a JSON file and returns the timestamp key.
-func SaveRequest(body []byte) string {
+// SaveRequest dumps the request body to a session-specific dumps directory.
+func SaveRequest(sessionID string, body []byte) string {
 	if !enabled {
 		return ""
 	}
+	ccp.EnsureSessionDir(sessionID)
+	dir := ccp.DumpsDir(sessionID)
+
 	ts := timestamp()
 	var reqJSON interface{}
 	if err := json.Unmarshal(body, &reqJSON); err != nil {
 		reqJSON = map[string]string{"_raw": string(body)}
 	}
-	path := dumpJSON(fmt.Sprintf("%s-req.json", ts), reqJSON)
+	path := dumpJSON(dir, fmt.Sprintf("%s-req.json", ts), reqJSON)
 	if path != "" {
-		log.Printf("dump: REQ → %s", path)
+		log.Printf("dump: REQ → %s", filepath.Base(path))
 	}
 	return ts
 }
 
-// SaveResponse dumps the captured response to a JSON file.
-func SaveResponse(ts string, tw *TeeResponseWriter) {
+// SaveResponse dumps the captured response and triggers HTML generation.
+func SaveResponse(sessionID, ts string, tw *TeeResponseWriter) {
 	if !enabled || ts == "" {
 		return
 	}
 
+	dir := ccp.DumpsDir(sessionID)
 	raw := tw.CapturedBytes()
 	status := tw.CapturedStatus()
 	headers := tw.CapturedHeaders()
 
-	// Convert headers to map[string]string for JSON
 	headerMap := make(map[string]string)
 	for k, v := range headers {
 		headerMap[k] = strings.Join(v, ", ")
@@ -146,7 +146,6 @@ func SaveResponse(ts string, tw *TeeResponseWriter) {
 
 	var resData interface{}
 	if isSSE {
-		// Parse SSE events
 		events := parseSSEEvents(string(raw))
 		resData = map[string]interface{}{
 			"status":  status,
@@ -165,9 +164,15 @@ func SaveResponse(ts string, tw *TeeResponseWriter) {
 		}
 	}
 
-	path := dumpJSON(fmt.Sprintf("%s-res.json", ts), resData)
+	path := dumpJSON(dir, fmt.Sprintf("%s-res.json", ts), resData)
 	if path != "" {
-		log.Printf("dump: RES ← %s", path)
+		log.Printf("dump: RES ← %s", filepath.Base(path))
+	}
+
+	// Auto-generate HTML viewer
+	htmlPath := filepath.Join(ccp.SessionDir(sessionID), "message.html")
+	if err := GenerateHTML(dir, htmlPath); err != nil {
+		log.Printf("dump: html generation error: %v", err)
 	}
 }
 

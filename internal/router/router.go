@@ -1,6 +1,7 @@
 package router
 
 import (
+	"cc-proxy/internal/ccp"
 	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
 	"encoding/json"
@@ -20,11 +21,9 @@ type Router struct {
 }
 
 // fuzzyModelScore returns how well candidate matches query (higher = better, 0 = no match).
-// Strategy: substring wins outright; otherwise count how many dash-tokens from query appear
-// in candidate, with version prefix matching ("3" matches "3.1").
 func fuzzyModelScore(candidate, query string) int {
 	if strings.Contains(candidate, query) {
-		return 1000 + len(query) // prefer longer exact substring matches
+		return 1000 + len(query)
 	}
 	qParts := strings.Split(strings.ToLower(query), "-")
 	cParts := strings.Split(strings.ToLower(candidate), "-")
@@ -40,7 +39,6 @@ func fuzzyModelScore(candidate, query string) int {
 			}
 		}
 	}
-	// Only count as a match if every query token found something
 	if score < len(qParts)*5 {
 		return 0
 	}
@@ -70,10 +68,6 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 func (r *Router) health(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	cacheInfo := ""
-	for _, p := range r.providers {
-		cacheInfo += p.Name() + " "
-	}
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":    "ok",
 		"service":   "claude-code-proxy",
@@ -109,17 +103,19 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// Extract session ID from API key header
+	sessionID := dump.ExtractSessionID(req)
+
 	// Extract model to route
 	var peek struct {
 		Model string `json:"model"`
 	}
 	json.Unmarshal(body, &peek)
 
-	// Runtime model override: read /tmp/cc-proxy-<port>-model if present
-	if data, err := os.ReadFile(fmt.Sprintf("/tmp/cc-proxy-%d-model", r.port)); err == nil {
+	// Per-session model override: ~/.ccp/sessions/{id}/model
+	if data, err := os.ReadFile(ccp.ModelFile(sessionID)); err == nil {
 		if name := strings.TrimSpace(string(data)); name != "" {
 			peek.Model = name
-			// also update body so the provider sees the overridden model name
 			var m map[string]interface{}
 			if json.Unmarshal(body, &m) == nil {
 				m["model"] = name
@@ -133,7 +129,6 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	resolvedModel := peek.Model
 	p, ok := r.modelIndex[peek.Model]
 	if !ok {
-		// Fuzzy match: substring first, then token-based for "gemini-3-pro" → "gemini-3.1-pro-preview"
 		bestScore, bestKey := -1, ""
 		for key := range r.modelIndex {
 			score := fuzzyModelScore(key, peek.Model)
@@ -151,7 +146,6 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 			log.Printf("unknown model %q → using default provider %s", peek.Model, p.Name())
 		} else {
 			log.Printf("fuzzy match %q → %q", peek.Model, resolvedModel)
-			// body의 model 필드를 실제 모델명으로 교체
 			var m map[string]interface{}
 			if json.Unmarshal(body, &m) == nil {
 				m["model"] = resolvedModel
@@ -162,13 +156,13 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	log.Printf("→ model=%s provider=%s", resolvedModel, p.Name())
+	log.Printf("→ model=%s provider=%s session=%s", resolvedModel, p.Name(), sessionID)
 
 	// Dump capture: wrap ResponseWriter if dump is enabled
 	var tw *dump.TeeResponseWriter
 	var ts string
 	if dump.Enabled() {
-		ts = dump.SaveRequest(body)
+		ts = dump.SaveRequest(sessionID, body)
 		tw = dump.NewTeeResponseWriter(w)
 		w = tw
 	}
@@ -182,6 +176,6 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 
 	// Dump response after provider completes
 	if tw != nil {
-		go dump.SaveResponse(ts, tw)
+		go dump.SaveResponse(sessionID, ts, tw)
 	}
 }
