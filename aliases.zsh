@@ -123,6 +123,21 @@ claude() {
 ccp() {
   local model="${CC_MODEL:-gemini-3.1-pro-preview}"
   local args=()
+  local cfg="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/providers.json"
+
+  _ccp_fuzzy_match() {
+    python3 -c "
+import json, sys
+query = sys.argv[1].lower()
+providers = json.load(open('$cfg'))
+for p in providers:
+    for m in p.get('models', []):
+        if query in m.lower():
+            print(m); sys.exit(0)
+sys.exit(1)
+" "$1"
+  }
+
   for arg in "$@"; do
     case "$arg" in
       -g|-gem|-gemini|-gg) model="gemini-3.1-pro-preview" ;;
@@ -131,7 +146,15 @@ ccp() {
       -q|-qwen)            model="qwen3-coder-plus" ;;
       -m|-minimax|-mnx)    model="MiniMax-M2.5" ;;
       -o|-openai)          model="gpt-5.4" ;;
-      *)                   args+=("$arg") ;;
+      -*)                  args+=("$arg") ;;
+      *)
+        matched=$(_ccp_fuzzy_match "$arg" 2>/dev/null)
+        if [[ -n "$matched" ]]; then
+          model="$matched"
+        else
+          args+=("$arg")
+        fi
+        ;;
     esac
   done
   CC_MODEL="$model" claude-code-proxy "${args[@]}"
