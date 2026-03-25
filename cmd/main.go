@@ -1,17 +1,43 @@
 package main
 
 import (
+	"cc-proxy/internal/ccp"
 	"cc-proxy/internal/config"
+	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
 	"cc-proxy/internal/router"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 func main() {
+	// --init: create ~/.ccp/ directory structure
+	if len(os.Args) > 1 && os.Args[1] == "--init" {
+		sourceDir, _ := os.Getwd()
+		if len(os.Args) > 2 {
+			sourceDir = os.Args[2]
+		}
+		if err := ccp.Init(sourceDir); err != nil {
+			fmt.Fprintf(os.Stderr, "init: %v\n", err)
+			os.Exit(1)
+		}
+		// Copy providers.json → ~/.ccp/config.json if not exists
+		ccpCfg := ccp.ConfigFile()
+		if _, err := os.Stat(ccpCfg); os.IsNotExist(err) {
+			src := filepath.Join(sourceDir, "providers.json")
+			if data, err := os.ReadFile(src); err == nil {
+				os.WriteFile(ccpCfg, data, 0644)
+				fmt.Printf("config: %s → %s\n", src, ccpCfg)
+			}
+		}
+		fmt.Printf("initialized %s\n", ccp.Home())
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "--model-for" {
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: --model-for <flag>")
@@ -33,18 +59,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	// --set-model <session-id> <model-name>
 	if len(os.Args) > 1 && os.Args[1] == "--set-model" {
-		port := 9099
-		if v := os.Getenv("CC_PROXY_PORT"); v != "" {
-			fmt.Sscanf(v, "%d", &port)
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: --set-model <session-id> [model-name]")
+			os.Exit(1)
 		}
-		f := fmt.Sprintf("/tmp/cc-proxy-%d-model", port)
-		if len(os.Args) < 3 || os.Args[2] == "" {
+		sessionID := os.Args[2]
+		ccp.EnsureSessionDir(sessionID)
+		f := ccp.ModelFile(sessionID)
+		if len(os.Args) < 4 || os.Args[3] == "" {
 			os.Remove(f)
-			fmt.Printf("model override cleared\n")
+			fmt.Printf("model override cleared for session %s\n", sessionID)
 		} else {
-			os.WriteFile(f, []byte(os.Args[2]), 0644)
-			fmt.Printf("model override -> %s\n", os.Args[2])
+			os.WriteFile(f, []byte(os.Args[3]), 0644)
+			fmt.Printf("model override → %s (session %s)\n", os.Args[3], sessionID)
 		}
 		return
 	}
@@ -63,6 +92,23 @@ func main() {
 		return
 	}
 
+	// --analyze <session-id>: manually generate HTML for a session
+	if len(os.Args) > 1 && os.Args[1] == "--analyze" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: --analyze <session-id>")
+			os.Exit(1)
+		}
+		sessionID := os.Args[2]
+		dumpsDir := ccp.DumpsDir(sessionID)
+		htmlPath := filepath.Join(ccp.SessionDir(sessionID), "message.html")
+		if err := dump.GenerateHTML(dumpsDir, htmlPath); err != nil {
+			fmt.Fprintf(os.Stderr, "analyze: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("generated %s\n", htmlPath)
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -70,7 +116,6 @@ func main() {
 
 	var providers []provider.Provider
 	for _, pc := range cfg.Providers {
-		// anthropic provider uses forward-auth (no API key needed)
 		if pc.Type == "anthropic" {
 			providers = append(providers, provider.NewPassthroughForwardAuth(pc.Name, pc.BaseURL, pc.Models))
 			log.Printf("registered anthropic provider (forward-auth): %s (%d models)", pc.Name, len(pc.Models))
@@ -104,6 +149,9 @@ func main() {
 	if len(providers) == 0 {
 		log.Fatal("no providers configured — set at least one API key (GEMINI_API_KEY, ZHIPU_API_KEY, ALIBABA_API_KEY)")
 	}
+
+	// Start dump cleanup loop
+	dump.StartCleanupLoop()
 
 	r := router.New(providers, cfg.Port)
 	mux := http.NewServeMux()
