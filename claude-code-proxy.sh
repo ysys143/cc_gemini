@@ -26,19 +26,22 @@ fi
 # API 키 로드
 set -a; source ~/.oh-my-zsh/custom/apikey.env 2>/dev/null; set +a
 
-# 이미 떠 있으면 재활용, 없으면 데몬으로 시작 (세션 종료와 무관하게 유지)
-if curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null 2>&1; then
-  echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
-else
-  nohup "$BINARY" >> "$LOG" 2>&1 &
-  disown
-  # 프록시 준비 대기
-  for i in {1..20}; do
-    sleep 0.3
-    curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
-  done
-  echo "claude-code-proxy started on :${PROXY_PORT}" >&2
-fi
+# flock으로 동시 시작 방지 — lock 안에서 포트 재확인 후 기동
+LOCKFILE="/tmp/claude-code-proxy-${PROXY_PORT}.lock"
+(
+  flock 200
+  if curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null 2>&1; then
+    echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
+  else
+    nohup "$BINARY" >> "$LOG" 2>&1 &
+    disown
+    for i in {1..20}; do
+      sleep 0.3
+      curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
+    done
+    echo "claude-code-proxy started on :${PROXY_PORT}" >&2
+  fi
+) 200>"$LOCKFILE"
 
 # Claude Code 실행
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
