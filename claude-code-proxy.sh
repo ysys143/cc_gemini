@@ -13,7 +13,7 @@
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROXY_PORT="${CC_PROXY_PORT:-9099}"
-MODEL="${CC_MODEL:-gemini-3.1-pro-preview}"
+MODEL="${CC_MODEL:-claude-sonnet-4-6}"
 BINARY="$SCRIPT_DIR/claude-code-proxy"
 LOG="/tmp/claude-code-proxy.log"
 
