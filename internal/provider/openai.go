@@ -348,6 +348,15 @@ func (o *OpenAIProvider) translateResponse(oaiResp map[string]interface{}, claud
 		return 0
 	}
 
+	// OpenAI automatic prompt caching: prompt_tokens_details.cached_tokens
+	details, _ := usage["prompt_tokens_details"].(map[string]interface{})
+	cachedTokens := getInt(details, "cached_tokens")
+	if cachedTokens > 0 {
+		log.Printf("openai cache savings: %d/%d tokens cached (%.0f%%)",
+			cachedTokens, getInt(usage, "prompt_tokens"),
+			100*float64(cachedTokens)/float64(max(getInt(usage, "prompt_tokens"), 1)))
+	}
+
 	return map[string]interface{}{
 		"id":            reqID,
 		"type":          "message",
@@ -357,8 +366,9 @@ func (o *OpenAIProvider) translateResponse(oaiResp map[string]interface{}, claud
 		"stop_reason":   oaiFinishToAnthropic(finishReason),
 		"stop_sequence": nil,
 		"usage": map[string]interface{}{
-			"input_tokens":  getInt(usage, "prompt_tokens"),
-			"output_tokens": getInt(usage, "completion_tokens"),
+			"input_tokens":            getInt(usage, "prompt_tokens"),
+			"output_tokens":           getInt(usage, "completion_tokens"),
+			"cache_read_input_tokens": cachedTokens,
 		},
 	}
 }
@@ -445,7 +455,7 @@ func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oa
 		flusher.Flush()
 	}
 
-	inputTokens, outputTokens := 0, 0
+	inputTokens, outputTokens, cacheReadTokens := 0, 0, 0
 	stopReason := "end_turn"
 	textBlockOpen := true
 
@@ -487,6 +497,11 @@ func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oa
 			}
 			if v, ok := usage["completion_tokens"].(float64); ok {
 				outputTokens = int(v)
+			}
+			if details, ok := usage["prompt_tokens_details"].(map[string]interface{}); ok {
+				if v, ok := details["cached_tokens"].(float64); ok {
+					cacheReadTokens = int(v)
+				}
 			}
 		}
 
@@ -574,12 +589,19 @@ func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oa
 	w.Write(sse("message_delta", map[string]interface{}{
 		"type":  "message_delta",
 		"delta": map[string]interface{}{"stop_reason": stopReason, "stop_sequence": nil},
-		"usage": map[string]interface{}{"output_tokens": outputTokens},
+		"usage": map[string]interface{}{
+			"output_tokens":           outputTokens,
+			"cache_read_input_tokens": cacheReadTokens,
+		},
 	}))
 	w.Write(sse("message_stop", map[string]interface{}{"type": "message_stop"}))
 	if flusher != nil {
 		flusher.Flush()
 	}
-	log.Printf("openai stream done: in=%d out=%d stop=%s", inputTokens, outputTokens, stopReason)
+	if cacheReadTokens > 0 {
+		log.Printf("openai cache savings: %d/%d tokens cached (%.0f%%)",
+			cacheReadTokens, inputTokens, 100*float64(cacheReadTokens)/float64(max(inputTokens, 1)))
+	}
+	log.Printf("openai stream done: in=%d out=%d cache=%d stop=%s", inputTokens, outputTokens, cacheReadTokens, stopReason)
 	return nil
 }
