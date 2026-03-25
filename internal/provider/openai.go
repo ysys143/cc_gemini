@@ -982,9 +982,15 @@ func (o *OpenAIProvider) handleResponsesNonStreamViaSSE(w http.ResponseWriter, r
 	}
 	tcMap := map[string]*tcBuf{}
 
+	var curEventType string
 	scanner := bufio.NewScanner(resp.Body)
 	for scanner.Scan() {
 		line := scanner.Text()
+		log.Printf("[wham-dbg] %q", line)
+		if strings.HasPrefix(line, "event:") {
+			curEventType = strings.TrimSpace(line[6:])
+			continue
+		}
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
@@ -997,6 +1003,10 @@ func (o *OpenAIProvider) handleResponsesNonStreamViaSSE(w http.ResponseWriter, r
 			continue
 		}
 		eventType, _ := event["type"].(string)
+		if eventType == "" {
+			eventType = curEventType
+		}
+		curEventType = ""
 		switch eventType {
 		case "response.output_text.delta":
 			if delta, ok := event["delta"].(string); ok {
@@ -1198,9 +1208,15 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 		}
 	}
 
+	var currentEventType string
 	scanner := bufio.NewScanner(resp.Body)
 	for scanner.Scan() {
 		line := scanner.Text()
+		log.Printf("[wham-dbg] %q", line) // temporary: remove after confirming SSE format
+		if strings.HasPrefix(line, "event:") {
+			currentEventType = strings.TrimSpace(line[6:])
+			continue
+		}
 		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
@@ -1213,7 +1229,13 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 			continue
 		}
 
+		// Support both SSE event: header and JSON type field
 		eventType, _ := event["type"].(string)
+		if eventType == "" {
+			eventType = currentEventType
+		}
+		currentEventType = ""
+
 		switch eventType {
 
 		case "response.output_text.delta":
