@@ -82,10 +82,15 @@ func (o *OpenAIProvider) buildRequest(body map[string]json.RawMessage, model str
 	oai := map[string]interface{}{"model": model}
 
 	// generation config
+	// gpt-5+ and o-series use max_completion_tokens instead of max_tokens
+	maxTokensKey := "max_tokens"
+	if strings.HasPrefix(model, "gpt-5") || strings.HasPrefix(model, "o1") || strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4") {
+		maxTokensKey = "max_completion_tokens"
+	}
 	if v, ok := body["max_tokens"]; ok {
 		var n int
 		if json.Unmarshal(v, &n) == nil {
-			oai["max_tokens"] = n
+			oai[maxTokensKey] = n
 		}
 	}
 	if v, ok := body["temperature"]; ok {
