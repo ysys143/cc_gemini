@@ -140,17 +140,19 @@ sys.exit(1)
 
   # ── ccp init: install ~/.claude/commands/ccp.md ──────────────────────────
   if [[ "$1" == "init" ]]; then
-    local cmd_dir="$HOME/.claude/commands"
+    local cmd_dir="$HOME/.claude/commands/ccp"
     mkdir -p "$cmd_dir"
     local proxy_bin="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
-    cat > "$cmd_dir/ccp.md" << CMDEOF
+    cat > "$cmd_dir/models.md" << CMDEOF
 Run this command and display the output as a markdown table with columns Model and Provider:
 
 \`\`\`bash
 $proxy_bin --models
 \`\`\`
 CMDEOF
-    echo "[OK] /ccp command installed -> $cmd_dir/ccp.md"
+    # remove legacy flat file if present
+    rm -f "$HOME/.claude/commands/ccp.md"
+    echo "[OK] /ccp:models installed -> $cmd_dir/models.md"
     return 0
   fi
 
