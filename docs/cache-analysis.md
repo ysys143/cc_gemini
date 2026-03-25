@@ -110,7 +110,7 @@ No proxy intervention is required -- OpenAI handles this transparently.
 
 ## 3. OpenAI Responses API -- previous_response_id Chain
 
-**Status**: [NOT IMPLEMENTED] -- design documented here for future reference.
+**Status**: [NOT IMPLEMENTED] -- not worth implementing. See rationale below.
 
 This is the approach used by `@openai/codex` CLI (native Rust binary).
 
@@ -129,53 +129,51 @@ POST /v1/responses
 }
 -> { "id": "resp_abc", "output": [...] }
 
-# Turn 2 -- only send the NEW message
+# Turn 2 -- only send the NEW message in the payload
 POST /v1/responses
 {
   "model": "gpt-4o",
   "input": [ { "role": "user", "content": "Follow-up question" } ],
-  "previous_response_id": "resp_abc",   // links to previous turn
+  "previous_response_id": "resp_abc",
   "store": true
 }
 -> { "id": "resp_def", "output": [...] }
 ```
 
-OpenAI reconstructs the full context server-side using the ID chain.
-This eliminates the need to retransmit prior turns entirely.
+### Why we do NOT implement this
+
+The key insight: `previous_response_id` reduces **HTTP payload size only**.
+It does NOT reduce token billing.
+
+OpenAI still processes the full conversation context server-side to generate
+each response. The token count (and cost) is identical to Chat Completions.
+
+```
+Chat Completions:  client sends [sys + turn1 + turn2 + turn3 + new_msg]  -> pays for all tokens
+Responses API:     client sends [new_msg] + previous_response_id          -> STILL pays for all tokens
+```
+
+The billing difference comes from **prompt caching** (Section 2), not from
+which endpoint is used. Chat Completions already applies automatic prefix
+caching with a 50% discount -- no Responses API needed.
+
+For a local proxy, HTTP payload size to OpenAI's servers is irrelevant.
+The added implementation complexity (response_id store, format translation,
+proxy-restart recovery, 404 fallback) has no corresponding benefit.
 
 ### Comparison with other strategies
 
 | Property | Gemini cachedContents | OAI Chat Completions | OAI Responses API |
 |---|---|---|---|
 | Client sends history | Partial (fresh turn only) | Full every time | New turn only |
+| Token cost savings | Yes (50% on cached tokens) | Yes (50% on cached prefix) | Same as Chat Completions |
+| HTTP payload savings | High | None | High (but irrelevant locally) |
 | Cache lifecycle | Explicit TTL (1 hour) | ~5-10 min sliding | Persistent (store=true) |
-| Cache granularity | System + N turns | Prefix tokens only | Full response chain |
-| Requires proxy logic | Yes (split + cache call) | No | Yes (ID tracking) |
-| Bandwidth savings | High | None (tokens still counted) | Highest |
+| Requires proxy logic | Yes (split + cache call) | No | Yes (ID tracking + recovery) |
+| Implementation complexity | Medium | Low (already done) | High |
 
-### Proposed proxy design (future)
-
-```go
-// conversation store: convKey -> last response_id
-// convKey = sha256(model + system_prompt)
-type responsesStore struct {
-    mu      sync.Mutex
-    entries map[string]string  // convKey -> response_id
-}
-
-// Request format
-body := map[string]interface{}{
-    "model":               model,
-    "input":               currentTurnMessages,  // new turn only
-    "previous_response_id": lastResponseID,      // from store
-    "store":               true,
-}
-// On response: store resp["id"] for next turn
-```
-
-This would require a separate endpoint handler since the Responses API
-input/output schema differs significantly from Chat Completions.
-Opt-in per model via `providers.json`: `"cache": "responses"`.
+**Conclusion**: Chat Completions + automatic prompt caching (already implemented)
+achieves the same cost savings as Responses API with far less complexity.
 
 ---
 
