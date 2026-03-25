@@ -11,6 +11,20 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--models" {
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "config: %v\n", err)
+			os.Exit(1)
+		}
+		for _, pc := range cfg.Providers {
+			for _, m := range pc.Models {
+				fmt.Printf("%s\t%s\n", m, pc.Name)
+			}
+		}
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		log.Fatalf("config: %v", err)

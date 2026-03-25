@@ -142,24 +142,13 @@ sys.exit(1)
   if [[ "$1" == "init" ]]; then
     local cmd_dir="$HOME/.claude/commands"
     mkdir -p "$cmd_dir"
-    cat > "$cmd_dir/ccp.md" << 'CMDEOF'
-Run the following shell command and display the result as a formatted markdown table with columns: Model and Provider.
+    local proxy_bin="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
+    cat > "$cmd_dir/ccp.md" << CMDEOF
+Run this command and display the output as a markdown table with columns Model and Provider:
 
-```bash
-python3 -c "
-import json, os
-cfg = os.path.expanduser('~/Documents/GitHub/cc_gemini/providers.json')
-try:
-    providers = json.load(open(cfg))
-    for p in providers:
-        for m in p.get('models', []):
-            print(f'{m}\t{p[\"name\"]}')
-except Exception as e:
-    print(f'Error: {e}')
-"
-```
-
-After running, format the tab-separated output as a markdown table. If the file is not found, show: "providers.json not found. Is cc_gemini installed at ~/Documents/GitHub/cc_gemini?"
+\`\`\`bash
+$proxy_bin --models
+\`\`\`
 CMDEOF
     echo "[OK] /ccp command installed -> $cmd_dir/ccp.md"
     return 0
