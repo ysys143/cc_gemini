@@ -661,6 +661,21 @@ func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oa
 	return nil
 }
 
+// whamCallID normalises a tool-call ID to the fc_ prefix required by WHAM.
+// Anthropic uses toolu_ and OAI Chat Completions uses call_; WHAM needs fc_.
+func whamCallID(id string) string {
+	if strings.HasPrefix(id, "fc_") {
+		return id
+	}
+	if strings.HasPrefix(id, "call_") {
+		return "fc_" + id[5:]
+	}
+	if strings.HasPrefix(id, "toolu_") {
+		return "fc_" + id[6:]
+	}
+	return "fc_" + id
+}
+
 // ─── Responses API (OAuth / ChatGPT subscription billing) ────────────────────
 
 func (o *OpenAIProvider) buildResponsesRequest(body map[string]json.RawMessage, model string) map[string]interface{} {
@@ -827,7 +842,7 @@ func (o *OpenAIProvider) userToResponsesInput(content interface{}) []interface{}
 			}
 			toolOutputs = append(toolOutputs, map[string]interface{}{
 				"type":    "function_call_output",
-				"call_id": toolID,
+				"call_id": whamCallID(toolID),
 				"output":  resultContent,
 			})
 		}
@@ -868,10 +883,11 @@ func (o *OpenAIProvider) assistantToResponsesInput(content interface{}) []interf
 		case "tool_use":
 			argsJSON, _ := json.Marshal(block["input"])
 			id, _ := block["id"].(string)
+			wid := whamCallID(id)
 			toolCalls = append(toolCalls, map[string]interface{}{
 				"type":      "function_call",
-				"id":        id,
-				"call_id":   id,
+				"id":        wid,
+				"call_id":   wid,
 				"name":      block["name"],
 				"arguments": string(argsJSON),
 			})
