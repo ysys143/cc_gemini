@@ -138,6 +138,33 @@ sys.exit(1)
 " "$1"
   }
 
+  # ── ccp init: install ~/.claude/commands/ccp.md ──────────────────────────
+  if [[ "$1" == "init" ]]; then
+    local cmd_dir="$HOME/.claude/commands"
+    mkdir -p "$cmd_dir"
+    cat > "$cmd_dir/ccp.md" << 'CMDEOF'
+Run the following shell command and display the result as a formatted markdown table with columns: Model and Provider.
+
+```bash
+python3 -c "
+import json, os
+cfg = os.path.expanduser('~/Documents/GitHub/cc_gemini/providers.json')
+try:
+    providers = json.load(open(cfg))
+    for p in providers:
+        for m in p.get('models', []):
+            print(f'{m}\t{p[\"name\"]}')
+except Exception as e:
+    print(f'Error: {e}')
+"
+```
+
+After running, format the tab-separated output as a markdown table. If the file is not found, show: "providers.json not found. Is cc_gemini installed at ~/Documents/GitHub/cc_gemini?"
+CMDEOF
+    echo "[OK] /ccp command installed -> $cmd_dir/ccp.md"
+    return 0
+  fi
+
   for arg in "$@"; do
     case "$arg" in
       -g|-gem|-gemini|-gg) model="gemini-3.1-pro-preview" ;;
