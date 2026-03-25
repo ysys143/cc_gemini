@@ -34,20 +34,17 @@ func NewOpenAIWithOAuth(name, baseURL, apiKey, authFile string, models []string)
 	return p
 }
 
-// resolveAPIKey returns the OAuth access token if available, else the static key.
+// resolveAPIKey returns the best available credential.
+// Static API key takes priority — Codex OAuth tokens only have identity scopes
+// and cannot call the public OpenAI API endpoints.
 func (o *OpenAIProvider) resolveAPIKey() (string, error) {
-	if o.oauthMgr != nil {
-		token, err := o.oauthMgr.Token()
-		if err != nil {
-			if o.apiKey != "" {
-				log.Printf("oauth: falling back to OPENAI_API_KEY (%v)", err)
-				return o.apiKey, nil
-			}
-			return "", err
-		}
-		return token, nil
+	if o.apiKey != "" {
+		return o.apiKey, nil
 	}
-	return o.apiKey, nil
+	if o.oauthMgr != nil {
+		return o.oauthMgr.Token()
+	}
+	return "", fmt.Errorf("no OpenAI credentials: set OPENAI_API_KEY env var")
 }
 
 func (o *OpenAIProvider) Name() string     { return o.name }
@@ -68,8 +65,11 @@ func (o *OpenAIProvider) Handle(w http.ResponseWriter, r *http.Request, rawBody 
 		json.Unmarshal(m, &claudeModel)
 	}
 
-	// OAuth users → Responses API (uses ChatGPT subscription billing, not API credits)
-	if o.oauthMgr != nil {
+	// OAuth-only (no static API key): try Responses API (ChatGPT subscription billing).
+	// NOTE: Codex OAuth tokens only grant openid/profile/email scopes and cannot call the
+	// public OpenAI API directly. This path requires an API key with api.responses.write scope.
+	// If OPENAI_API_KEY is set it takes priority and uses Chat Completions instead.
+	if o.oauthMgr != nil && o.apiKey == "" {
 		responsesBody := o.buildResponsesRequest(body, claudeModel)
 		if isStream {
 			return o.handleResponsesStream(w, r, responsesBody, claudeModel)
