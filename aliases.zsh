@@ -143,6 +143,11 @@ ccp() {
 # cccp -gl "prompt"    → glm + continue + yolo
 cccp() { ccp --continue --dangerously-skip-permissions "$@"; }
 
+# ── proxy-stop: 데몬 종료 ─────────────────────────────────────────────────────
+proxy-stop() {
+  pkill -f "claude-code-proxy$" && echo "claude-code-proxy stopped" || echo "not running"
+}
+
 # ── Legacy aliases ────────────────────────────────────────────────────────────
 claude-gemini()  { CC_MODEL="gemini-3.1-pro-preview" claude-code-proxy "$@"; }
 claude-glm()     { CC_MODEL="glm-5"                  claude-code-proxy "$@"; }

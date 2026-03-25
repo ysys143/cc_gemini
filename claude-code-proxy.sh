@@ -26,23 +26,19 @@ fi
 # API 키 로드
 set -a; source ~/.oh-my-zsh/custom/apikey.env 2>/dev/null; set +a
 
-# 이미 떠 있으면 재활용, 없으면 새로 시작
-PROXY_PID=""
+# 이미 떠 있으면 재활용, 없으면 데몬으로 시작 (세션 종료와 무관하게 유지)
 if curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null 2>&1; then
-  echo "claude-code-proxy already running on :${PROXY_PORT}, reusing" >&2
+  echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
 else
-  "$BINARY" >> "$LOG" 2>&1 &
-  PROXY_PID=$!
+  nohup "$BINARY" >> "$LOG" 2>&1 &
+  disown
   # 프록시 준비 대기
   for i in {1..20}; do
     sleep 0.3
     curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
   done
+  echo "claude-code-proxy started on :${PROXY_PORT}" >&2
 fi
-
-# 직접 시작한 경우에만 종료 시 프록시 함께 종료
-cleanup() { [[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" 2>/dev/null; }
-trap cleanup EXIT INT TERM
 
 # Claude Code 실행
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
