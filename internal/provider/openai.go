@@ -1003,7 +1003,6 @@ func (o *OpenAIProvider) handleResponsesNonStreamViaSSE(w http.ResponseWriter, r
 	scanner.Buffer(make([]byte, 1<<20), 10<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
-		if len(line) < 200 { log.Printf("[wham-dbg] %q", line) } else { log.Printf("[wham-dbg] data len=%d", len(line)) }
 		if strings.HasPrefix(line, "event:") {
 			curEventType = strings.TrimSpace(line[6:])
 			continue
@@ -1230,7 +1229,6 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 	scanner.Buffer(make([]byte, 1<<20), 10<<20) // 10MB: WHAM data lines can be large
 	for scanner.Scan() {
 		line := scanner.Text()
-		if len(line) < 200 { log.Printf("[wham-dbg] %q", line) } else { log.Printf("[wham-dbg] data len=%d", len(line)) }
 		if strings.HasPrefix(line, "event:") {
 			currentEventType = strings.TrimSpace(line[6:])
 			continue
