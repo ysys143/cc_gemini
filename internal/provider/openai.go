@@ -1,0 +1,585 @@
+package provider
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// OpenAIProvider translates Anthropic Messages API ↔ OpenAI Chat Completions API.
+type OpenAIProvider struct {
+	name    string
+	baseURL string
+	apiKey  string
+	models  []string
+}
+
+func NewOpenAI(name, baseURL, apiKey string, models []string) *OpenAIProvider {
+	return &OpenAIProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models}
+}
+
+func (o *OpenAIProvider) Name() string     { return o.name }
+func (o *OpenAIProvider) Models() []string { return o.models }
+
+func (o *OpenAIProvider) Handle(w http.ResponseWriter, r *http.Request, rawBody []byte) error {
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody, &body); err != nil {
+		return fmt.Errorf("openai: parse body: %w", err)
+	}
+
+	var isStream bool
+	if s, ok := body["stream"]; ok {
+		json.Unmarshal(s, &isStream)
+	}
+	var claudeModel string
+	if m, ok := body["model"]; ok {
+		json.Unmarshal(m, &claudeModel)
+	}
+
+	oaiBody := o.buildRequest(body, claudeModel)
+
+	if isStream {
+		return o.handleStream(w, r, oaiBody, claudeModel)
+	}
+	return o.handleNonStream(w, r, oaiBody, claudeModel)
+}
+
+// ─── Request translation ──────────────────────────────────────────────────────
+
+func (o *OpenAIProvider) buildRequest(body map[string]json.RawMessage, model string) map[string]interface{} {
+	oai := map[string]interface{}{"model": model}
+
+	// generation config
+	if v, ok := body["max_tokens"]; ok {
+		var n int
+		if json.Unmarshal(v, &n) == nil {
+			oai["max_tokens"] = n
+		}
+	}
+	if v, ok := body["temperature"]; ok {
+		var f float64
+		if json.Unmarshal(v, &f) == nil {
+			oai["temperature"] = f
+		}
+	}
+	if v, ok := body["top_p"]; ok {
+		var f float64
+		if json.Unmarshal(v, &f) == nil {
+			oai["top_p"] = f
+		}
+	}
+
+	// tools
+	if tools := o.buildTools(body); tools != nil {
+		oai["tools"] = tools
+	}
+
+	// messages: system + conversation
+	oai["messages"] = o.buildMessages(body)
+	return oai
+}
+
+func (o *OpenAIProvider) buildTools(body map[string]json.RawMessage) []interface{} {
+	toolsRaw, ok := body["tools"]
+	if !ok {
+		return nil
+	}
+	var tools []map[string]interface{}
+	if err := json.Unmarshal(toolsRaw, &tools); err != nil {
+		return nil
+	}
+	var out []interface{}
+	for _, t := range tools {
+		schema := t["input_schema"]
+		if schema != nil {
+			var s interface{}
+			b, _ := json.Marshal(schema)
+			json.Unmarshal(b, &s)
+			schema = cleanSchema(s) // reuse from gemini.go
+		}
+		desc, _ := t["description"].(string)
+		out = append(out, map[string]interface{}{
+			"type": "function",
+			"function": map[string]interface{}{
+				"name":        t["name"],
+				"description": desc,
+				"parameters":  schema,
+			},
+		})
+	}
+	return out
+}
+
+func (o *OpenAIProvider) buildMessages(body map[string]json.RawMessage) []interface{} {
+	var msgs []interface{}
+
+	// system → first message
+	systemText := ""
+	if sys, ok := body["system"]; ok {
+		var s string
+		if err := json.Unmarshal(sys, &s); err == nil {
+			systemText = s
+		} else {
+			var blocks []map[string]interface{}
+			if err := json.Unmarshal(sys, &blocks); err == nil {
+				var parts []string
+				for _, b := range blocks {
+					if b["type"] == "text" {
+						if t, ok := b["text"].(string); ok {
+							parts = append(parts, t)
+						}
+					}
+				}
+				systemText = strings.Join(parts, " ")
+			}
+		}
+	}
+	combined := strings.TrimSpace(systemText + "\n\n" + SystemInjection)
+	msgs = append(msgs, map[string]interface{}{"role": "system", "content": combined})
+
+	// conversation messages
+	var rawMessages []json.RawMessage
+	if m, ok := body["messages"]; ok {
+		json.Unmarshal(m, &rawMessages)
+	}
+	for _, rm := range rawMessages {
+		var msg map[string]interface{}
+		if err := json.Unmarshal(rm, &msg); err != nil {
+			continue
+		}
+		role, _ := msg["role"].(string)
+		content := msg["content"]
+
+		switch role {
+		case "user":
+			// may contain tool_result blocks — split them out
+			oaiMsgs := o.userToOAI(content)
+			msgs = append(msgs, oaiMsgs...)
+		case "assistant":
+			oaiMsg := o.assistantToOAI(content)
+			msgs = append(msgs, oaiMsg)
+		}
+	}
+	return msgs
+}
+
+func (o *OpenAIProvider) userToOAI(content interface{}) []interface{} {
+	// string shorthand
+	if s, ok := content.(string); ok {
+		return []interface{}{map[string]interface{}{"role": "user", "content": s}}
+	}
+
+	blocks, _ := content.([]interface{})
+	if len(blocks) == 0 {
+		// try re-unmarshal
+		b, _ := json.Marshal(content)
+		json.Unmarshal(b, &blocks)
+	}
+
+	var userParts []interface{}
+	var toolResults []interface{}
+
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]interface{})
+		btype, _ := block["type"].(string)
+		switch btype {
+		case "text":
+			userParts = append(userParts, map[string]interface{}{"type": "text", "text": block["text"]})
+		case "image":
+			src, _ := block["source"].(map[string]interface{})
+			if src["type"] == "base64" {
+				userParts = append(userParts, map[string]interface{}{
+					"type": "image_url",
+					"image_url": map[string]interface{}{
+						"url": fmt.Sprintf("data:%v;base64,%v", firstStr(src["mediaType"], src["media_type"], "image/png"), src["data"]),
+					},
+				})
+			} else if src["type"] == "url" {
+				userParts = append(userParts, map[string]interface{}{
+					"type":      "image_url",
+					"image_url": map[string]interface{}{"url": src["url"]},
+				})
+			}
+		case "tool_result":
+			toolID, _ := block["tool_use_id"].(string)
+			resultContent := ""
+			switch v := block["content"].(type) {
+			case string:
+				resultContent = v
+			case []interface{}:
+				var lines []string
+				for _, item := range v {
+					if m, ok := item.(map[string]interface{}); ok && m["type"] == "text" {
+						lines = append(lines, fmt.Sprintf("%v", m["text"]))
+					}
+				}
+				resultContent = strings.Join(lines, "\n")
+			}
+			toolResults = append(toolResults, map[string]interface{}{
+				"role":         "tool",
+				"tool_call_id": toolID,
+				"content":      resultContent,
+			})
+		}
+	}
+
+	var out []interface{}
+	if len(userParts) > 0 {
+		// simplify to string if single text part
+		if len(userParts) == 1 {
+			if p, ok := userParts[0].(map[string]interface{}); ok && p["type"] == "text" {
+				out = append(out, map[string]interface{}{"role": "user", "content": p["text"]})
+			} else {
+				out = append(out, map[string]interface{}{"role": "user", "content": userParts})
+			}
+		} else {
+			out = append(out, map[string]interface{}{"role": "user", "content": userParts})
+		}
+	}
+	out = append(out, toolResults...)
+	return out
+}
+
+func (o *OpenAIProvider) assistantToOAI(content interface{}) interface{} {
+	blocks, _ := content.([]interface{})
+	if len(blocks) == 0 {
+		b, _ := json.Marshal(content)
+		json.Unmarshal(b, &blocks)
+	}
+
+	// string shorthand
+	if s, ok := content.(string); ok {
+		return map[string]interface{}{"role": "assistant", "content": s}
+	}
+
+	var textParts []string
+	var toolCalls []interface{}
+
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]interface{})
+		btype, _ := block["type"].(string)
+		switch btype {
+		case "text":
+			textParts = append(textParts, fmt.Sprintf("%v", block["text"]))
+		case "tool_use":
+			argsJSON, _ := json.Marshal(block["input"])
+			toolID, _ := block["id"].(string)
+			toolCalls = append(toolCalls, map[string]interface{}{
+				"id":   toolID,
+				"type": "function",
+				"function": map[string]interface{}{
+					"name":      block["name"],
+					"arguments": string(argsJSON),
+				},
+			})
+		case "thinking":
+			// drop
+		}
+	}
+
+	msg := map[string]interface{}{"role": "assistant"}
+	if len(textParts) > 0 {
+		msg["content"] = strings.Join(textParts, "")
+	} else {
+		msg["content"] = nil
+	}
+	if len(toolCalls) > 0 {
+		msg["tool_calls"] = toolCalls
+	}
+	return msg
+}
+
+// ─── Response translation ─────────────────────────────────────────────────────
+
+func oaiFinishToAnthropic(reason string) string {
+	switch reason {
+	case "stop":
+		return "end_turn"
+	case "length":
+		return "max_tokens"
+	case "tool_calls", "function_call":
+		return "tool_use"
+	default:
+		return "end_turn"
+	}
+}
+
+func (o *OpenAIProvider) translateResponse(oaiResp map[string]interface{}, claudeModel, reqID string) map[string]interface{} {
+	choices, _ := oaiResp["choices"].([]interface{})
+	choice := map[string]interface{}{}
+	if len(choices) > 0 {
+		choice, _ = choices[0].(map[string]interface{})
+	}
+	msg, _ := choice["message"].(map[string]interface{})
+	finishReason, _ := choice["finish_reason"].(string)
+	usage, _ := oaiResp["usage"].(map[string]interface{})
+
+	var contentBlocks []interface{}
+	if text, ok := msg["content"].(string); ok && text != "" {
+		contentBlocks = append(contentBlocks, map[string]interface{}{"type": "text", "text": text})
+	}
+	if tcs, ok := msg["tool_calls"].([]interface{}); ok {
+		for _, tc := range tcs {
+			tcMap, _ := tc.(map[string]interface{})
+			fn, _ := tcMap["function"].(map[string]interface{})
+			argsStr, _ := fn["arguments"].(string)
+			var args interface{}
+			json.Unmarshal([]byte(argsStr), &args)
+			contentBlocks = append(contentBlocks, map[string]interface{}{
+				"type":  "tool_use",
+				"id":    tcMap["id"],
+				"name":  fn["name"],
+				"input": args,
+			})
+		}
+	}
+
+	getInt := func(m map[string]interface{}, k string) int {
+		if v, ok := m[k].(float64); ok {
+			return int(v)
+		}
+		return 0
+	}
+
+	return map[string]interface{}{
+		"id":            reqID,
+		"type":          "message",
+		"role":          "assistant",
+		"content":       contentBlocks,
+		"model":         claudeModel,
+		"stop_reason":   oaiFinishToAnthropic(finishReason),
+		"stop_sequence": nil,
+		"usage": map[string]interface{}{
+			"input_tokens":  getInt(usage, "prompt_tokens"),
+			"output_tokens": getInt(usage, "completion_tokens"),
+		},
+	}
+}
+
+// ─── Non-streaming ────────────────────────────────────────────────────────────
+
+func (o *OpenAIProvider) handleNonStream(w http.ResponseWriter, r *http.Request, oaiBody map[string]interface{}, claudeModel string) error {
+	url := strings.TrimRight(o.baseURL, "/") + "/v1/chat/completions"
+	b, _ := json.Marshal(oaiBody)
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+o.apiKey)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 {
+		log.Printf("openai error %d: %s", resp.StatusCode, body)
+		http.Error(w, string(body), resp.StatusCode)
+		return nil
+	}
+
+	var oaiResp map[string]interface{}
+	if err := json.Unmarshal(body, &oaiResp); err != nil {
+		return err
+	}
+
+	reqID := fmt.Sprintf("msg_%x", sha256.Sum256(body))[:28]
+	out := o.translateResponse(oaiResp, claudeModel, reqID)
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(out)
+}
+
+// ─── Streaming ────────────────────────────────────────────────────────────────
+
+func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oaiBody map[string]interface{}, claudeModel string) error {
+	oaiBody["stream"] = true
+	oaiBody["stream_options"] = map[string]interface{}{"include_usage": true}
+
+	url := strings.TrimRight(o.baseURL, "/") + "/v1/chat/completions"
+	b, _ := json.Marshal(oaiBody)
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+o.apiKey)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("openai stream error %d: %s", resp.StatusCode, body)
+		http.Error(w, string(body), resp.StatusCode)
+		return nil
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	flusher, _ := w.(http.Flusher)
+
+	reqID := fmt.Sprintf("msg_%x", sha256.Sum256([]byte(time.Now().String())))[:28]
+	w.Write(sse("message_start", map[string]interface{}{
+		"type": "message_start",
+		"message": map[string]interface{}{
+			"id": reqID, "type": "message", "role": "assistant",
+			"content": []interface{}{}, "model": claudeModel,
+			"stop_reason": nil, "stop_sequence": nil,
+			"usage": map[string]int{"input_tokens": 0, "output_tokens": 0},
+		},
+	}))
+	w.Write(sse("content_block_start", map[string]interface{}{
+		"type": "content_block_start", "index": 0,
+		"content_block": map[string]interface{}{"type": "text", "text": ""},
+	}))
+	w.Write(sse("ping", map[string]interface{}{"type": "ping"}))
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	inputTokens, outputTokens := 0, 0
+	stopReason := "end_turn"
+	textBlockOpen := true
+
+	// track tool call state: index → {id, name, args_buf}
+	type tcState struct {
+		id      string
+		name    string
+		argsBuf strings.Builder
+		index   int // anthropic block index
+	}
+	toolStates := map[int]*tcState{}
+	nextBlockIdx := 1
+
+	flush := func() {
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(line[5:])
+		if raw == "" || raw == "[DONE]" {
+			continue
+		}
+		var chunk map[string]interface{}
+		if err := json.Unmarshal([]byte(raw), &chunk); err != nil {
+			continue
+		}
+
+		// usage (sent in final chunk with stream_options)
+		if usage, ok := chunk["usage"].(map[string]interface{}); ok {
+			if v, ok := usage["prompt_tokens"].(float64); ok {
+				inputTokens = int(v)
+			}
+			if v, ok := usage["completion_tokens"].(float64); ok {
+				outputTokens = int(v)
+			}
+		}
+
+		choices, _ := chunk["choices"].([]interface{})
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]interface{})
+		delta, _ := choice["delta"].(map[string]interface{})
+		finishReason, _ := choice["finish_reason"].(string)
+		if finishReason != "" {
+			stopReason = oaiFinishToAnthropic(finishReason)
+		}
+
+		// text delta
+		if text, ok := delta["content"].(string); ok && text != "" {
+			if !textBlockOpen {
+				// reopen text block (shouldn't happen normally)
+				w.Write(sse("content_block_start", map[string]interface{}{
+					"type": "content_block_start", "index": 0,
+					"content_block": map[string]interface{}{"type": "text", "text": ""},
+				}))
+				textBlockOpen = true
+			}
+			w.Write(sse("content_block_delta", map[string]interface{}{
+				"type": "content_block_delta", "index": 0,
+				"delta": map[string]interface{}{"type": "text_delta", "text": text},
+			}))
+			flush()
+		}
+
+		// tool call deltas
+		if tcs, ok := delta["tool_calls"].([]interface{}); ok {
+			for _, tc := range tcs {
+				tcMap, _ := tc.(map[string]interface{})
+				oaiIdx := 0
+				if v, ok := tcMap["index"].(float64); ok {
+					oaiIdx = int(v)
+				}
+
+				state, exists := toolStates[oaiIdx]
+				if !exists {
+					// first chunk for this tool call: close text block, open tool block
+					if textBlockOpen {
+						w.Write(sse("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": 0}))
+						textBlockOpen = false
+					}
+					id, _ := tcMap["id"].(string)
+					fn, _ := tcMap["function"].(map[string]interface{})
+					name, _ := fn["name"].(string)
+					state = &tcState{id: id, name: name, index: nextBlockIdx}
+					toolStates[oaiIdx] = state
+					nextBlockIdx++
+					w.Write(sse("content_block_start", map[string]interface{}{
+						"type": "content_block_start", "index": state.index,
+						"content_block": map[string]interface{}{
+							"type": "tool_use", "id": id, "name": name, "input": map[string]interface{}{},
+						},
+					}))
+				}
+
+				// accumulate args
+				if fn, ok := tcMap["function"].(map[string]interface{}); ok {
+					if args, ok := fn["arguments"].(string); ok && args != "" {
+						state.argsBuf.WriteString(args)
+						w.Write(sse("content_block_delta", map[string]interface{}{
+							"type": "content_block_delta", "index": state.index,
+							"delta": map[string]interface{}{"type": "input_json_delta", "partial_json": args},
+						}))
+					}
+				}
+				flush()
+			}
+		}
+	}
+
+	// close open tool blocks
+	for _, state := range toolStates {
+		w.Write(sse("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": state.index}))
+	}
+	if textBlockOpen {
+		w.Write(sse("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": 0}))
+	}
+
+	w.Write(sse("message_delta", map[string]interface{}{
+		"type":  "message_delta",
+		"delta": map[string]interface{}{"stop_reason": stopReason, "stop_sequence": nil},
+		"usage": map[string]interface{}{"output_tokens": outputTokens},
+	}))
+	w.Write(sse("message_stop", map[string]interface{}{"type": "message_stop"}))
+	if flusher != nil {
+		flusher.Flush()
+	}
+	log.Printf("openai stream done: in=%d out=%d stop=%s", inputTokens, outputTokens, stopReason)
+	return nil
+}

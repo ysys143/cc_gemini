@@ -33,6 +33,9 @@ func main() {
 		case "anthropic":
 			providers = append(providers, provider.NewPassthroughXAPIKey(pc.Name, pc.BaseURL, apiKey, pc.Models))
 			log.Printf("registered anthropic provider: %s (%d models)", pc.Name, len(pc.Models))
+		case "openai":
+			providers = append(providers, provider.NewOpenAI(pc.Name, pc.BaseURL, apiKey, pc.Models))
+			log.Printf("registered openai provider: %s (%d models)", pc.Name, len(pc.Models))
 		default:
 			log.Printf("unknown provider type %q, skipping", pc.Type)
 		}

@@ -30,5 +30,12 @@
     "base_url": "https://api.anthropic.com",
     "api_key_env": "ANTHROPIC_API_KEY",
     "models": ["claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"]
+  },
+  {
+    "name": "openai",
+    "type": "openai",
+    "base_url": "https://api.openai.com",
+    "api_key_env": "OPENAI_API_KEY",
+    "models": ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini"]
   }
 ]
