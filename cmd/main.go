@@ -11,6 +11,22 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--set-model" {
+		port := 9099
+		if v := os.Getenv("CC_PROXY_PORT"); v != "" {
+			fmt.Sscanf(v, "%d", &port)
+		}
+		f := fmt.Sprintf("/tmp/cc-proxy-%d-model", port)
+		if len(os.Args) < 3 || os.Args[2] == "" {
+			os.Remove(f)
+			fmt.Printf("model override cleared\n")
+		} else {
+			os.WriteFile(f, []byte(os.Args[2]), 0644)
+			fmt.Printf("model override -> %s\n", os.Args[2])
+		}
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "--models" {
 		cfg, err := config.Load()
 		if err != nil {
@@ -67,7 +83,7 @@ func main() {
 		log.Fatal("no providers configured — set at least one API key (GEMINI_API_KEY, ZHIPU_API_KEY, ALIBABA_API_KEY)")
 	}
 
-	r := router.New(providers)
+	r := router.New(providers, cfg.Port)
 	mux := http.NewServeMux()
 	r.Register(mux)
 
