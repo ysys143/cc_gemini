@@ -30,6 +30,9 @@ func main() {
 		case "passthrough":
 			providers = append(providers, provider.NewPassthrough(pc.Name, pc.BaseURL, apiKey, pc.Models))
 			log.Printf("registered passthrough provider: %s (%d models)", pc.Name, len(pc.Models))
+		case "anthropic":
+			providers = append(providers, provider.NewPassthroughXAPIKey(pc.Name, pc.BaseURL, apiKey, pc.Models))
+			log.Printf("registered anthropic provider: %s (%d models)", pc.Name, len(pc.Models))
 		default:
 			log.Printf("unknown provider type %q, skipping", pc.Type)
 		}

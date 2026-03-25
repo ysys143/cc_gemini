@@ -23,6 +23,9 @@ if [[ ! -f "$BINARY" ]]; then
   go build -o "$BINARY" "$SCRIPT_DIR/cmd/main.go" || { echo "build failed" >&2; exit 1; }
 fi
 
+# API 키 로드
+set -a; source ~/.oh-my-zsh/custom/apikey.env 2>/dev/null; set +a
+
 # 이전 프록시 정리 후 시작
 pkill -f "claude-code-proxy$" 2>/dev/null; sleep 0.2
 "$BINARY" >> "$LOG" 2>&1 &

@@ -10,23 +10,31 @@ import (
 )
 
 // PassthroughProvider forwards requests to an Anthropic-compatible API endpoint.
-// It only swaps the Authorization header and base URL.
+// authScheme: "bearer" (default) or "x-api-key" (for native Anthropic API).
 type PassthroughProvider struct {
-	name    string
-	baseURL string
-	apiKey  string
-	models  []string
+	name        string
+	baseURL     string
+	apiKey      string
+	models      []string
+	authScheme  string // "bearer" | "x-api-key"
+	skipInject  bool   // skip SystemInjection (e.g. native Anthropic)
 }
 
 func NewPassthrough(name, baseURL, apiKey string, models []string) *PassthroughProvider {
-	return &PassthroughProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models}
+	return &PassthroughProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models, authScheme: "bearer"}
+}
+
+func NewPassthroughXAPIKey(name, baseURL, apiKey string, models []string) *PassthroughProvider {
+	return &PassthroughProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models, authScheme: "x-api-key", skipInject: true}
 }
 
 func (p *PassthroughProvider) Name() string     { return p.name }
 func (p *PassthroughProvider) Models() []string { return p.models }
 
 func (p *PassthroughProvider) Handle(w http.ResponseWriter, r *http.Request, body []byte) error {
-	body = injectSystemPrompt(body)
+	if !p.skipInject {
+		body = injectSystemPrompt(body)
+	}
 
 	target := strings.TrimRight(p.baseURL, "/") + "/v1/messages"
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
@@ -35,8 +43,12 @@ func (p *PassthroughProvider) Handle(w http.ResponseWriter, r *http.Request, bod
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.apiKey)
 	req.Header.Set("anthropic-version", "2023-06-01")
+	if p.authScheme == "x-api-key" {
+		req.Header.Set("x-api-key", p.apiKey)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	}
 	if v := r.Header.Get("anthropic-beta"); v != "" {
 		req.Header.Set("anthropic-beta", v)
 	}
