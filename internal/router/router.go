@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 )
 
 type Router struct {
@@ -83,13 +84,35 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	}
 	json.Unmarshal(body, &peek)
 
+	resolvedModel := peek.Model
 	p, ok := r.modelIndex[peek.Model]
 	if !ok {
-		p = r.defaultP
-		log.Printf("unknown model %q → using default provider %s", peek.Model, p.Name())
+		// substring 매칭: "gpt-5" → "gpt-5.4"
+		for key, candidate := range r.modelIndex {
+			if strings.Contains(key, peek.Model) {
+				p = candidate
+				resolvedModel = key
+				break
+			}
+		}
+		if p == nil {
+			p = r.defaultP
+			resolvedModel = peek.Model
+			log.Printf("unknown model %q → using default provider %s", peek.Model, p.Name())
+		} else {
+			log.Printf("fuzzy match %q → %q", peek.Model, resolvedModel)
+			// body의 model 필드를 실제 모델명으로 교체
+			var m map[string]interface{}
+			if json.Unmarshal(body, &m) == nil {
+				m["model"] = resolvedModel
+				if b, err := json.Marshal(m); err == nil {
+					body = b
+				}
+			}
+		}
 	}
 
-	log.Printf("→ model=%s provider=%s", peek.Model, p.Name())
+	log.Printf("→ model=%s provider=%s", resolvedModel, p.Name())
 	if err := p.Handle(w, req, body); err != nil {
 		log.Printf("provider error: %v", err)
 		if w.Header().Get("Content-Type") == "" {
