@@ -16,6 +16,34 @@ type Router struct {
 	defaultP   provider.Provider
 }
 
+// fuzzyModelScore returns how well candidate matches query (higher = better, 0 = no match).
+// Strategy: substring wins outright; otherwise count how many dash-tokens from query appear
+// in candidate, with version prefix matching ("3" matches "3.1").
+func fuzzyModelScore(candidate, query string) int {
+	if strings.Contains(candidate, query) {
+		return 1000 + len(query) // prefer longer exact substring matches
+	}
+	qParts := strings.Split(strings.ToLower(query), "-")
+	cParts := strings.Split(strings.ToLower(candidate), "-")
+	score := 0
+	for _, q := range qParts {
+		for _, c := range cParts {
+			if c == q {
+				score += 10
+				break
+			} else if strings.HasPrefix(c, q) || strings.HasPrefix(q, c) {
+				score += 5
+				break
+			}
+		}
+	}
+	// Only count as a match if every query token found something
+	if score < len(qParts)*5 {
+		return 0
+	}
+	return score
+}
+
 func New(providers []provider.Provider) *Router {
 	idx := make(map[string]provider.Provider)
 	for _, p := range providers {
@@ -87,13 +115,17 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	resolvedModel := peek.Model
 	p, ok := r.modelIndex[peek.Model]
 	if !ok {
-		// substring 매칭: "gpt-5" → "gpt-5.4"
-		for key, candidate := range r.modelIndex {
-			if strings.Contains(key, peek.Model) {
-				p = candidate
-				resolvedModel = key
-				break
+		// Fuzzy match: substring first, then token-based for "gemini-3-pro" → "gemini-3.1-pro-preview"
+		bestScore, bestKey := -1, ""
+		for key := range r.modelIndex {
+			score := fuzzyModelScore(key, peek.Model)
+			if score > bestScore {
+				bestScore, bestKey = score, key
 			}
+		}
+		if bestScore > 0 {
+			p = r.modelIndex[bestKey]
+			resolvedModel = bestKey
 		}
 		if p == nil {
 			p = r.defaultP
