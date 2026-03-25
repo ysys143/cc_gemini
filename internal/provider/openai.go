@@ -894,6 +894,11 @@ func (o *OpenAIProvider) responsesURL() string {
 }
 
 func (o *OpenAIProvider) handleResponsesNonStream(w http.ResponseWriter, r *http.Request, reqBody map[string]interface{}, claudeModel string) error {
+	// WHAM endpoint (chatgpt.com) only supports streaming — collect SSE and assemble response.
+	if o.oauthMgr != nil {
+		return o.handleResponsesNonStreamViaSSE(w, r, reqBody, claudeModel)
+	}
+
 	url := o.responsesURL()
 	b, _ := json.Marshal(reqBody)
 	apiKey, err := o.resolveAPIKey()
@@ -903,11 +908,6 @@ func (o *OpenAIProvider) handleResponsesNonStream(w http.ResponseWriter, r *http
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	if o.oauthMgr != nil {
-		if accountID := o.oauthMgr.AccountID(); accountID != "" {
-			req.Header.Set("ChatGPT-Account-Id", accountID)
-		}
-	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -932,6 +932,131 @@ func (o *OpenAIProvider) handleResponsesNonStream(w http.ResponseWriter, r *http
 		reqID = fmt.Sprintf("msg_%x", sha256.Sum256(body))[:28]
 	}
 	out := o.translateResponsesAPIResponse(respData, claudeModel, reqID)
+	w.Header().Set("Content-Type", "application/json")
+	return json.NewEncoder(w).Encode(out)
+}
+
+// handleResponsesNonStreamViaSSE streams from WHAM and reassembles a non-streaming response.
+func (o *OpenAIProvider) handleResponsesNonStreamViaSSE(w http.ResponseWriter, r *http.Request, reqBody map[string]interface{}, claudeModel string) error {
+	reqBody["stream"] = true
+	url := o.responsesURL()
+	b, _ := json.Marshal(reqBody)
+	apiKey, err := o.resolveAPIKey()
+	if err != nil {
+		return err
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if accountID := o.oauthMgr.AccountID(); accountID != "" {
+		req.Header.Set("ChatGPT-Account-Id", accountID)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		body, _ := io.ReadAll(resp.Body)
+		log.Printf("openai responses (wham) error %d: %s", resp.StatusCode, body)
+		http.Error(w, string(body), resp.StatusCode)
+		return nil
+	}
+
+	// Collect SSE events into assembled response
+	var textBuf strings.Builder
+	var toolCalls []interface{}
+	inputTokens, outputTokens := 0, 0
+	stopReason := "end_turn"
+	reqID := fmt.Sprintf("msg_%x", sha256.Sum256([]byte(time.Now().String())))[:28]
+
+	// tool call state: call_id → arguments buffer
+	type tcBuf struct {
+		callID string
+		name   string
+		args   strings.Builder
+	}
+	tcMap := map[string]*tcBuf{}
+
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		raw := strings.TrimSpace(line[5:])
+		if raw == "" || raw == "[DONE]" {
+			continue
+		}
+		var event map[string]interface{}
+		if json.Unmarshal([]byte(raw), &event) != nil {
+			continue
+		}
+		eventType, _ := event["type"].(string)
+		switch eventType {
+		case "response.output_text.delta":
+			if delta, ok := event["delta"].(string); ok {
+				textBuf.WriteString(delta)
+			}
+		case "response.output_item.added":
+			item, _ := event["item"].(map[string]interface{})
+			if item["type"] == "function_call" {
+				callID, _ := item["call_id"].(string)
+				if callID == "" {
+					callID, _ = item["id"].(string)
+				}
+				name, _ := item["name"].(string)
+				tcMap[callID] = &tcBuf{callID: callID, name: name}
+				stopReason = "tool_use"
+			}
+		case "response.function_call_arguments.delta":
+			callID, _ := event["call_id"].(string)
+			delta, _ := event["delta"].(string)
+			if buf, ok := tcMap[callID]; ok {
+				buf.args.WriteString(delta)
+			}
+		case "response.done":
+			respObj, _ := event["response"].(map[string]interface{})
+			if usage, ok := respObj["usage"].(map[string]interface{}); ok {
+				if v, ok := usage["input_tokens"].(float64); ok {
+					inputTokens = int(v)
+				}
+				if v, ok := usage["output_tokens"].(float64); ok {
+					outputTokens = int(v)
+				}
+			}
+			if id, ok := respObj["id"].(string); ok && id != "" {
+				reqID = id
+			}
+			if status, _ := respObj["status"].(string); status == "incomplete" {
+				stopReason = "max_tokens"
+			}
+		}
+	}
+
+	var contentBlocks []interface{}
+	if textBuf.Len() > 0 {
+		contentBlocks = append(contentBlocks, map[string]interface{}{"type": "text", "text": textBuf.String()})
+	}
+	for _, tc := range tcMap {
+		var args interface{}
+		json.Unmarshal([]byte(tc.args.String()), &args)
+		toolCalls = append(toolCalls, map[string]interface{}{
+			"type": "tool_use", "id": tc.callID, "name": tc.name, "input": args,
+		})
+	}
+	contentBlocks = append(contentBlocks, toolCalls...)
+
+	out := map[string]interface{}{
+		"id": reqID, "type": "message", "role": "assistant",
+		"content": contentBlocks, "model": claudeModel,
+		"stop_reason": stopReason, "stop_sequence": nil,
+		"usage": map[string]interface{}{
+			"input_tokens": inputTokens, "output_tokens": outputTokens,
+		},
+	}
 	w.Header().Set("Content-Type", "application/json")
 	return json.NewEncoder(w).Encode(out)
 }
