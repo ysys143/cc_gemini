@@ -143,8 +143,8 @@ ccp() {
 # cccp -gl "prompt"    → glm + continue + yolo
 cccp() { ccp --continue --dangerously-skip-permissions "$@"; }
 
-# ── proxy-stop: 데몬 종료 ─────────────────────────────────────────────────────
-proxy-stop() {
+# ── cc-proxy-stop: 데몬 종료 ─────────────────────────────────────────────────
+cc-proxy-stop() {
   pkill -f "claude-code-proxy$" && echo "claude-code-proxy stopped" || echo "not running"
 }
 
