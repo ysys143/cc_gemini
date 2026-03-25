@@ -4,6 +4,7 @@ import (
 	"cc-proxy/internal/ccp"
 	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
+	"cc-proxy/internal/scrub"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,16 @@ import (
 	"os"
 	"strings"
 )
+
+// restoreWriter intercepts response writes and restores scrubbed placeholders
+// back to their real values before the data reaches the client.
+type restoreWriter struct {
+	http.ResponseWriter
+}
+
+func (rw *restoreWriter) Write(p []byte) (int, error) {
+	return rw.ResponseWriter.Write(scrub.Global.Restore(p))
+}
 
 type Router struct {
 	providers  []provider.Provider
@@ -157,6 +168,12 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	}
 
 	log.Printf("→ model=%s provider=%s session=%s", resolvedModel, p.Name(), sessionID)
+
+	// Scrub secrets from request body before forwarding to the model
+	body = scrub.Global.Scrub(body)
+
+	// Wrap ResponseWriter to restore placeholders back to real values in response
+	w = &restoreWriter{ResponseWriter: w}
 
 	// Dump capture: wrap ResponseWriter if dump is enabled
 	var tw *dump.TeeResponseWriter

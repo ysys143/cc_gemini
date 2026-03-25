@@ -6,6 +6,7 @@ import (
 	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
 	"cc-proxy/internal/router"
+	"cc-proxy/internal/scrub"
 	"context"
 	"fmt"
 	"log"
@@ -162,6 +163,22 @@ func main() {
 	if len(providers) == 0 {
 		log.Fatal("no providers configured — set at least one API key (GEMINI_API_KEY, ZHIPU_API_KEY, ALIBABA_API_KEY)")
 	}
+
+	// Register secrets in scrub registry so they are redacted from request bodies
+	// and restored in responses before reaching the client.
+	for _, pc := range cfg.Providers {
+		if pc.APIKeyEnv != "" {
+			scrub.Global.RegisterEnv(pc.APIKeyEnv)
+		}
+		if pc.AuthFile != "" {
+			if err := scrub.Global.RegisterFromFile(pc.Name, pc.AuthFile); err != nil {
+				log.Printf("scrub: could not read auth_file for %s: %v", pc.Name, err)
+			}
+		}
+	}
+	// Scan all env vars matching *_KEY, *_TOKEN, *_SECRET, etc.
+	scrub.Global.RegisterAllFromEnv()
+	log.Printf("scrub: registered %d secret(s)", scrub.Global.Len())
 
 	// Start dump cleanup loop
 	dump.StartCleanupLoop()
