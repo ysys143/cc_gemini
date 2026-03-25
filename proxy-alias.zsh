@@ -115,6 +115,13 @@ sys.exit(1)
     }
     "$_CCP_BIN" --init "$source_dir"
 
+    # Copy .env.sample if .env doesn't exist
+    if [[ ! -f "$CCP_HOME/.env" && -f "$source_dir/.env.sample" ]]; then
+      cp "$source_dir/.env.sample" "$CCP_HOME/.env.sample"
+      echo "  Fill in your API keys: $CCP_HOME/.env"
+      echo "  Sample: $CCP_HOME/.env.sample"
+    fi
+
     # Install Claude Code slash commands
     local cmd_dir="$HOME/.claude/commands/ccp"
     mkdir -p "$cmd_dir"
