@@ -9,12 +9,13 @@ import (
 )
 
 type ProviderConfig struct {
-	Name      string   `json:"name"`
-	Type      string   `json:"type"`
-	BaseURL   string   `json:"base_url"`
-	APIKeyEnv string   `json:"api_key_env"`
-	AuthFile  string   `json:"auth_file"` // optional: path to codex OAuth token file
-	Models    []string `json:"models"`
+	Name      string            `json:"name"`
+	Type      string            `json:"type"`
+	BaseURL   string            `json:"base_url"`
+	APIKeyEnv string            `json:"api_key_env"`
+	AuthFile  string            `json:"auth_file"`
+	Models    []string          `json:"models"`
+	Flags     map[string]string `json:"flags"` // short flag → model name
 }
 
 type Config struct {

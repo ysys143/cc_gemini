@@ -34,67 +34,46 @@ claude-code-proxy() {
 #   -c                    --continue
 #   -2 / -3               alternate config dir (~/.claude-2, ~/.claude-3)
 claude() {
+  local _proxy="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
   local args=()
-  local use_glm=false
-  local use_alibaba=false
-  local use_gemini=false
-  local use_openai=false
-  local alibaba_model=""
-  local config_dir=""
-  for arg in "$@"; do
-    if [[ "$arg" == "--yolo" ]]; then
-      args+=("--dangerously-skip-permissions")
-    elif [[ "$arg" == "-gl" || "$arg" == "-glm" ]]; then
-      use_glm=true
-    elif [[ "$arg" == "-g" || "$arg" == "-gem" || "$arg" == "-gemini" || "$arg" == "-gg" ]]; then
-      use_gemini=true
-    elif [[ "$arg" == "-alibaba" ]]; then
-      use_alibaba=true
-      alibaba_model="${alibaba_model:-kimi-k2.5}"
-    elif [[ "$arg" == "-qwen" || "$arg" == "-q" ]]; then
-      use_alibaba=true
-      alibaba_model="qwen3-coder-plus"
-    elif [[ "$arg" == "-minimax" || "$arg" == "-mnx" ]]; then
-      use_alibaba=true
-      alibaba_model="MiniMax-M2.5"
-    elif [[ "$arg" == "-kimi" || "$arg" == "-k" ]]; then
-      use_alibaba=true
-      alibaba_model="kimi-k2.5"
-    elif [[ "$arg" == "-o" || "$arg" == "-openai" ]]; then
-      use_openai=true
-    elif [[ "$arg" =~ ^-[ycga123qmnkG]+$ ]]; then
-      local flags="${arg#-}"
-      for (( i=0; i<${#flags}; i++ )); do
-        case "${flags:$i:1}" in
-          y) args+=("--dangerously-skip-permissions") ;;
-          c) args+=("--continue") ;;
-          g) use_gemini=true ;;
-          G) use_gemini=true ;;
-          a) use_alibaba=true; alibaba_model="${alibaba_model:-kimi-k2.5}" ;;
-          q) use_alibaba=true; alibaba_model="qwen3-coder-plus" ;;
-          m) use_alibaba=true; alibaba_model="MiniMax-M2.5" ;;
-          n) ;;
-          k) use_alibaba=true; alibaba_model="kimi-k2.5" ;;
-          1) ;;
-          2) config_dir="$HOME/.claude-2" ;;
-          3) config_dir="$HOME/.claude-3" ;;
-        esac
-      done
-    else
-      args+=("$arg")
-    fi
-  done
-
   local proxy_model=""
-  if $use_gemini; then
-    proxy_model="gemini-3.1-pro-preview"
-  elif $use_alibaba; then
-    proxy_model="${alibaba_model:-kimi-k2.5}"
-  elif $use_glm; then
-    proxy_model="glm-5"
-  elif $use_openai; then
-    proxy_model="gpt-5.4"
-  fi
+  local config_dir=""
+
+  for arg in "$@"; do
+    case "$arg" in
+      --yolo) args+=("--dangerously-skip-permissions") ;;
+      -2) config_dir="$HOME/.claude-2" ;;
+      -3) config_dir="$HOME/.claude-3" ;;
+      -y) args+=("--dangerously-skip-permissions") ;;
+      -c) args+=("--continue") ;;
+      -*)
+        local resolved
+        resolved=$("$_proxy" --model-for "${arg#-}" 2>/dev/null)
+        if [[ -n "$resolved" ]]; then
+          proxy_model="$resolved"
+        else
+          # combined short flags: -yc, -gy, etc.
+          local flag="${arg#-}"
+          for (( i=0; i<${#flag}; i++ )); do
+            local ch="${flag:$i:1}"
+            case "$ch" in
+              y) args+=("--dangerously-skip-permissions") ;;
+              c) args+=("--continue") ;;
+              2) config_dir="$HOME/.claude-2" ;;
+              3) config_dir="$HOME/.claude-3" ;;
+              1|n) ;;
+              *)
+                local r
+                r=$("$_proxy" --model-for "$ch" 2>/dev/null)
+                [[ -n "$r" ]] && proxy_model="$r"
+                ;;
+            esac
+          done
+        fi
+        ;;
+      *) args+=("$arg") ;;
+    esac
+  done
 
   if [[ -n "$proxy_model" ]]; then
     if [[ -n "$config_dir" ]]; then
@@ -103,7 +82,6 @@ claude() {
       CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
     fi
   else
-    # Direct Anthropic (Max subscription)
     local unset_flags=(-u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_MODEL -u ANTHROPIC_API_KEY)
     [[ -z "$CCTRACE_PROXY" ]] && unset_flags+=(-u ANTHROPIC_BASE_URL)
     if [[ -n "$config_dir" ]]; then
@@ -185,15 +163,18 @@ USEEOF
     return 0
   fi
 
+  local _proxy="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
   for arg in "$@"; do
     case "$arg" in
-      -g|-gem|-gemini|-gg) model="gemini-3.1-pro-preview" ;;
-      -gl|-glm)            model="glm-5" ;;
-      -k|-kimi)            model="kimi-k2.5" ;;
-      -q|-qwen)            model="qwen3-coder-plus" ;;
-      -m|-minimax|-mnx)    model="MiniMax-M2.5" ;;
-      -o|-openai)          model="gpt-5.4" ;;
-      -*)                  args+=("$arg") ;;
+      -*)
+        local resolved
+        resolved=$("$_proxy" --model-for "${arg#-}" 2>/dev/null)
+        if [[ -n "$resolved" ]]; then
+          model="$resolved"
+        else
+          args+=("$arg")
+        fi
+        ;;
       *)
         matched=$(_ccp_fuzzy_match "$arg" 2>/dev/null)
         if [[ -n "$matched" ]]; then

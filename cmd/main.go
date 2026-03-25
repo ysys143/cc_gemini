@@ -8,9 +8,31 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--model-for" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: --model-for <flag>")
+			os.Exit(1)
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "config: %v\n", err)
+			os.Exit(1)
+		}
+		flag := strings.TrimLeft(os.Args[2], "-")
+		for _, pc := range cfg.Providers {
+			if model, ok := pc.Flags[flag]; ok {
+				fmt.Println(model)
+				return
+			}
+		}
+		fmt.Fprintf(os.Stderr, "unknown flag: %s\n", flag)
+		os.Exit(1)
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "--set-model" {
 		port := 9099
 		if v := os.Getenv("CC_PROXY_PORT"); v != "" {
