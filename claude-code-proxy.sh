@@ -27,14 +27,17 @@ fi
 set -a; source ~/.oh-my-zsh/custom/apikey.env 2>/dev/null; set +a
 
 # python fcntl로 동시 시작 방지 (macOS/Linux 호환)
+# - 이미 실행 중: 재활용, 종료 시 건드리지 않음
+# - 직접 시작한 경우: 세션 종료 시 함께 종료
 LOCKFILE="/tmp/claude-code-proxy-${PROXY_PORT}.lock"
-python3 - <<PYEOF
-import fcntl, os, subprocess, time, sys
+PROXY_PID=""
+
+PROXY_PID=$(python3 - <<PYEOF
+import fcntl, subprocess, time, sys, urllib.request
 
 lockfile = open("$LOCKFILE", "w")
 fcntl.flock(lockfile, fcntl.LOCK_EX)
 
-import urllib.request
 def healthy():
     try:
         urllib.request.urlopen("http://localhost:$PROXY_PORT/health", timeout=1)
@@ -43,22 +46,30 @@ def healthy():
         return False
 
 if healthy():
-    print("claude-code-proxy already running on :$PROXY_PORT", file=sys.stderr)
+    print("", end="")  # 재활용: PID 없음
 else:
-    subprocess.Popen(
+    proc = subprocess.Popen(
         ["$BINARY"],
         stdout=open("$LOG", "a"),
         stderr=subprocess.STDOUT,
-        start_new_session=True,
     )
     for _ in range(20):
         time.sleep(0.3)
         if healthy():
             break
-    print("claude-code-proxy started on :$PROXY_PORT", file=sys.stderr)
+    print(proc.pid, end="")  # 직접 시작: PID 반환
 
 fcntl.flock(lockfile, fcntl.LOCK_UN)
 PYEOF
+)
+
+if [[ -n "$PROXY_PID" ]]; then
+  echo "claude-code-proxy started (pid=$PROXY_PID) on :${PROXY_PORT}" >&2
+  cleanup() { kill "$PROXY_PID" 2>/dev/null; }
+  trap cleanup EXIT INT TERM
+else
+  echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
+fi
 
 # Claude Code 실행
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
