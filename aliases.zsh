@@ -84,7 +84,7 @@ claude() {
 
   local proxy_model=""
   if $use_gemini; then
-    proxy_model="gemini-3.1-pro-preview"
+    proxy_model="gemini-2.5-pro"
   elif $use_alibaba; then
     proxy_model="${alibaba_model:-kimi-k2.5}"
   elif $use_glm; then
@@ -155,7 +155,7 @@ Tell the user to start a new session with the appropriate flag to switch the pro
 
 ```
 ccp           # claude-sonnet-4-6 (default, Max subscription)
-ccp -g        # gemini-3.1-pro-preview
+ccp -g        # gemini-2.5-pro
 ccp -gl       # glm-5
 ccp -k        # kimi-k2.5
 ccp -q        # qwen3-coder-plus
@@ -182,7 +182,7 @@ USEEOF
 
   for arg in "$@"; do
     case "$arg" in
-      -g|-gem|-gemini|-gg) model="gemini-3.1-pro-preview" ;;
+      -g|-gem|-gemini|-gg) model="gemini-2.5-pro" ;;
       -gl|-glm)            model="glm-5" ;;
       -k|-kimi)            model="kimi-k2.5" ;;
       -q|-qwen)            model="qwen3-coder-plus" ;;
@@ -227,7 +227,7 @@ cc-proxy-stop() {
 }
 
 # ── Legacy aliases ────────────────────────────────────────────────────────────
-claude-gemini()  { CC_MODEL="gemini-3.1-pro-preview" claude-code-proxy "$@"; }
+claude-gemini()  { CC_MODEL="gemini-2.5-pro" claude-code-proxy "$@"; }
 claude-glm()     { CC_MODEL="glm-5"                  claude-code-proxy "$@"; }
 claude-alibaba() {
   local model="${1:-kimi-k2.5}"; shift 2>/dev/null || true
