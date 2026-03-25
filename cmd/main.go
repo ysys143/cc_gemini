@@ -21,6 +21,10 @@ func main() {
 		if len(os.Args) > 2 {
 			sourceDir = os.Args[2]
 		}
+		// Resolve to absolute path
+		if abs, err := filepath.Abs(sourceDir); err == nil {
+			sourceDir = abs
+		}
 		if err := ccp.Init(sourceDir); err != nil {
 			fmt.Fprintf(os.Stderr, "init: %v\n", err)
 			os.Exit(1)

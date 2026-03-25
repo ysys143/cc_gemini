@@ -2,7 +2,7 @@
 # aliases.zsh — claude-code-proxy shell integration
 #
 # Installation:
-#   source /path/to/cc_gemini/aliases.zsh   # add to ~/.zshrc or ~/.oh-my-zsh/custom/aliases.zsh
+#   source /path/to/cc_gemini/proxy-alias.zsh   # add to ~/.zshrc
 #
 # Usage:
 #   claude          → Anthropic Max (direct)
@@ -13,32 +13,25 @@
 #   claude -m       → MiniMax via proxy
 #   ccp             → proxy (gemini default), /model to switch
 #   ccp -gl         → proxy with glm-5
-#   ccp -o          → proxy with gpt-4o
+#   ccp -o          → proxy with gpt-5.4
 
-# ── Path to proxy script ──────────────────────────────────────────────────────
-_CC_PROXY_DIR="${CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}"
+# ── CCP Home ────────────────────────────────────────────────────────────────
+CCP_HOME="${CCP_HOME:-$HOME/.ccp}"
+_CCP_BIN="$CCP_HOME/bin/claude-code-proxy"
 
 claude-code-proxy() {
-  "$_CC_PROXY_DIR/claude-code-proxy.sh" "$@"
+  # Use source dir's launcher script
+  local source_dir=""
+  [[ -f "$CCP_HOME/source" ]] && source_dir="$(cat "$CCP_HOME/source")"
+  if [[ -z "$source_dir" || ! -f "$source_dir/claude-code-proxy.sh" ]]; then
+    echo "ccp not initialized. Run: ccp init" >&2
+    return 1
+  fi
+  "$source_dir/claude-code-proxy.sh" "$@"
 }
 
-# ── claude: Anthropic Max direct + proxy provider flags ───────────────────────
-# Flags:
-#   -g / -gem / -gemini   Google Gemini
-#   -gl / -glm            GLM (z.ai)
-#   -k / -kimi            Kimi (Alibaba)
-#   -q / -qwen            Qwen3 Coder Plus
-#   -m / -minimax / -mnx  MiniMax M2.5
-#   -alibaba              Kimi (default Alibaba model)
-#   -y / --yolo           --dangerously-skip-permissions
-#   -c                    --continue
-#   -2 / -3               alternate config dir (~/.claude-2, ~/.claude-3)
+# ── claude: Anthropic Max direct + proxy provider flags ───────────────────
 claude() {
-  local _proxy="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
-  local args=()
-  local proxy_model=""
-  local config_dir=""
-
   for arg in "$@"; do
     case "$arg" in
       --yolo) args+=("--dangerously-skip-permissions") ;;
@@ -48,11 +41,10 @@ claude() {
       -c) args+=("--continue") ;;
       -*)
         local resolved
-        resolved=$("$_proxy" --model-for "${arg#-}" 2>/dev/null)
+        resolved=$("$_CCP_BIN" --model-for "${arg#-}" 2>/dev/null)
         if [[ -n "$resolved" ]]; then
           proxy_model="$resolved"
         else
-          # combined short flags: -yc, -gy, etc.
           local flag="${arg#-}"
           for (( i=0; i<${#flag}; i++ )); do
             local ch="${flag:$i:1}"
@@ -64,7 +56,7 @@ claude() {
               1|n) ;;
               *)
                 local r
-                r=$("$_proxy" --model-for "$ch" 2>/dev/null)
+                r=$("$_CCP_BIN" --model-for "$ch" 2>/dev/null)
                 [[ -n "$r" ]] && proxy_model="$r"
                 ;;
             esac
@@ -92,21 +84,11 @@ claude() {
   fi
 }
 
-# ── ccp: claude-code-proxy direct entry point ─────────────────────────────────
-# Starts proxy and sets ANTHROPIC_BASE_URL. /model inside the session shows
-# all registered provider models (gemini, glm, alibaba, openai).
-#
-#   ccp              gemini default
-#   ccp -g           gemini
-#   ccp -gl          glm-5
-#   ccp -k           kimi-k2.5
-#   ccp -q           qwen3-coder-plus
-#   ccp -m           MiniMax-M2.5
-#   ccp -o           gpt-4o
+# ── ccp: claude-code-proxy direct entry point ─────────────────────────────
 ccp() {
   local model="${CC_MODEL:-claude-sonnet-4-6}"
   local args=()
-  local cfg="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/providers.json"
+  local cfg="$CCP_HOME/config.json"
 
   _ccp_fuzzy_match() {
     python3 -c "
@@ -121,18 +103,30 @@ sys.exit(1)
 " "$1"
   }
 
-  # ── ccp init: install ~/.claude/commands/ccp.md ──────────────────────────
+  # ── ccp init ────────────────────────────────────────────────────────────
   if [[ "$1" == "init" ]]; then
+    local source_dir="${2:-$(cd "$(dirname "${(%):-%x}")" && pwd)}"
+
+    # Create ~/.ccp/ structure via Go binary (build first if needed)
+    echo "initializing ~/.ccp/ ..."
+    mkdir -p "$CCP_HOME/bin"
+    (cd "$source_dir" && go build -o "$CCP_HOME/bin/claude-code-proxy" ./cmd/main.go) || {
+      echo "build failed" >&2; return 1
+    }
+    "$_CCP_BIN" --init "$source_dir"
+
+    # Install Claude Code slash commands
     local cmd_dir="$HOME/.claude/commands/ccp"
     mkdir -p "$cmd_dir"
-    local proxy_bin="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
+
     cat > "$cmd_dir/models.md" << CMDEOF
 Run this command and display the output as a markdown table with columns Model and Provider:
 
 \`\`\`bash
-$proxy_bin --models
+$_CCP_BIN --models
 \`\`\`
 CMDEOF
+
     cat > "$cmd_dir/switch.md" << 'SWITCHEOF'
 Tell the user to start a new session with the appropriate flag to switch the proxy model:
 
@@ -148,27 +142,66 @@ ccp -o        # gpt-5.4 (OpenAI)
 
 Model switching requires restarting the session because ANTHROPIC_MODEL is set at startup.
 SWITCHEOF
+
     cat > "$cmd_dir/use.md" << USEEOF
 Run this command to switch the active proxy model for the current session:
 
 \`\`\`bash
-$proxy_bin --set-model \$ARGUMENTS
+$_CCP_BIN --set-model \$CCP_SESSION \$ARGUMENTS
 \`\`\`
 
-Then confirm: "Switched to model: \$ARGUMENTS"
+Then confirm: "Switched to model: \$ARGUMENTS (session: \$CCP_SESSION)"
 USEEOF
+
     # remove legacy flat file if present
     rm -f "$HOME/.claude/commands/ccp.md"
-    echo "[OK] /ccp:models, /ccp:switch, /ccp:use installed -> $cmd_dir/"
+    echo "[OK] ccp initialized:"
+    echo "  home:     $CCP_HOME"
+    echo "  binary:   $_CCP_BIN"
+    echo "  config:   $CCP_HOME/config.json"
+    echo "  commands: $cmd_dir/"
     return 0
   fi
 
-  local _proxy="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/claude-code-proxy"
+  # ── ccp sessions: list sessions ─────────────────────────────────────────
+  if [[ "$1" == "sessions" ]]; then
+    local sessions_dir="$CCP_HOME/sessions"
+    if [[ ! -d "$sessions_dir" ]]; then
+      echo "no sessions found" >&2; return 1
+    fi
+    echo "Sessions in $sessions_dir:"
+    for d in "$sessions_dir"/*/; do
+      [[ -d "$d" ]] || continue
+      local sid="$(basename "$d")"
+      local dump_count=$(ls "$d/dumps/"*-req.json 2>/dev/null | wc -l | tr -d ' ')
+      local has_html=$([[ -f "$d/message.html" ]] && echo "html" || echo "")
+      local has_model=$([[ -f "$d/model" ]] && echo "model=$(cat "$d/model")" || echo "")
+      echo "  $sid  dumps=$dump_count  $has_html  $has_model"
+    done
+    return 0
+  fi
+
+  # ── ccp analyze <session-id>: open session HTML ─────────────────────────
+  if [[ "$1" == "analyze" ]]; then
+    local sid="${2:-}"
+    if [[ -z "$sid" ]]; then
+      echo "usage: ccp analyze <session-id>" >&2; return 1
+    fi
+    local html="$CCP_HOME/sessions/$sid/message.html"
+    if [[ ! -f "$html" ]]; then
+      "$_CCP_BIN" --analyze "$sid" || return 1
+      html="$CCP_HOME/sessions/$sid/message.html"
+    fi
+    open "$html" 2>/dev/null || echo "$html"
+    return 0
+  fi
+
+  # ── Route model flags ──────────────────────────────────────────────────
   for arg in "$@"; do
     case "$arg" in
       -*)
         local resolved
-        resolved=$("$_proxy" --model-for "${arg#-}" 2>/dev/null)
+        resolved=$("$_CCP_BIN" --model-for "${arg#-}" 2>/dev/null)
         if [[ -n "$resolved" ]]; then
           model="$resolved"
         else
@@ -188,16 +221,13 @@ USEEOF
   CC_MODEL="$model" claude-code-proxy "${args[@]}"
 }
 
-# ── cccp: ccp + --continue --dangerously-skip-permissions ────────────────────
-# cccp "prompt"        → continue + yolo via proxy (gemini 기본)
-# cccp -p "prompt"     → print mode
-# cccp -gl "prompt"    → glm + continue + yolo
+# ── cccp: ccp + --continue --dangerously-skip-permissions ────────────────
 cccp() { ccp --continue --dangerously-skip-permissions "$@"; }
 
-# ── cc-models: 선택 가능한 모델 목록 ─────────────────────────────────────────
-# 프록시가 실행 중이어야 함 (ccp로 먼저 시작)
+# ── cc-models: 선택 가능한 모델 목록 ─────────────────────────────────────
 cc-models() {
-  local cfg="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/providers.json"
+  local cfg="$CCP_HOME/config.json"
+  [[ -f "$cfg" ]] || { echo "ccp not initialized. Run: ccp init" >&2; return 1; }
   python3 -c "
 import json
 providers = json.load(open('$cfg'))
@@ -207,12 +237,12 @@ for p in providers:
 "
 }
 
-# ── cc-proxy-stop: 데몬 종료 ─────────────────────────────────────────────────
+# ── cc-proxy-stop: 데몬 종료 ─────────────────────────────────────────────
 cc-proxy-stop() {
   pkill -f "claude-code-proxy$" && echo "claude-code-proxy stopped" || echo "not running"
 }
 
-# ── Legacy aliases ────────────────────────────────────────────────────────────
+# ── Legacy aliases ────────────────────────────────────────────────────────
 claude-gemini()  { CC_MODEL="gemini-3.1-pro-preview" claude-code-proxy "$@"; }
 claude-glm()     { CC_MODEL="glm-5"                  claude-code-proxy "$@"; }
 claude-alibaba() {
