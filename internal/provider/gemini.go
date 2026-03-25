@@ -121,9 +121,11 @@ func (g *GeminiProvider) Handle(w http.ResponseWriter, r *http.Request, rawBody 
 }
 
 func (g *GeminiProvider) resolveModel(m string) string {
-	// pass through as-is; aliases.zsh already maps to correct model name
 	if m == "" {
-		return g.models[0]
+		m = g.models[0]
+	}
+	if !strings.HasPrefix(m, "models/") {
+		m = "models/" + m
 	}
 	return m
 }
