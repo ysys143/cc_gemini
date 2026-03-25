@@ -219,7 +219,10 @@ func (g *GeminiProvider) buildTools(body map[string]json.RawMessage) []interface
 }
 
 func (g *GeminiProvider) buildGenConfig(body map[string]json.RawMessage) map[string]interface{} {
-	cfg := map[string]interface{}{}
+	cfg := map[string]interface{}{
+		// Disable thinking: thought_signature roundtrip not supported in Anthropic format
+		"thinkingConfig": map[string]interface{}{"thinkingBudget": 0},
+	}
 	if v, ok := body["max_tokens"]; ok {
 		var n int
 		if json.Unmarshal(v, &n) == nil {
