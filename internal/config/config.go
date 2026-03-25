@@ -55,3 +55,29 @@ func Load() (*Config, error) {
 
 	return &Config{Port: port, Providers: providers}, nil
 }
+
+// Validate checks the config for common errors before server start.
+func (c *Config) Validate() error {
+	if len(c.Providers) == 0 {
+		return fmt.Errorf("no providers defined in config")
+	}
+	validTypes := map[string]bool{"gemini": true, "passthrough": true, "anthropic": true, "openai": true}
+	for i, pc := range c.Providers {
+		if pc.Name == "" {
+			return fmt.Errorf("provider[%d]: name is required", i)
+		}
+		if pc.Type == "" {
+			return fmt.Errorf("provider %q: type is required", pc.Name)
+		}
+		if !validTypes[pc.Type] {
+			return fmt.Errorf("provider %q: unknown type %q (valid: gemini, passthrough, anthropic, openai)", pc.Name, pc.Type)
+		}
+		if pc.BaseURL == "" {
+			return fmt.Errorf("provider %q: base_url is required", pc.Name)
+		}
+		if len(pc.Models) == 0 {
+			return fmt.Errorf("provider %q: at least one model is required", pc.Name)
+		}
+	}
+	return nil
+}

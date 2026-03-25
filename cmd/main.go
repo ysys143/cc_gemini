@@ -6,22 +6,37 @@ import (
 	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
 	"cc-proxy/internal/router"
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
+)
+
+// Injected at build time via -ldflags
+var (
+	Version   = "dev"
+	GitCommit = "unknown"
 )
 
 func main() {
+	// --version
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Printf("claude-code-proxy %s (%s)\n", Version, GitCommit)
+		return
+	}
+
 	// --init: create ~/.ccp/ directory structure
 	if len(os.Args) > 1 && os.Args[1] == "--init" {
 		sourceDir, _ := os.Getwd()
 		if len(os.Args) > 2 {
 			sourceDir = os.Args[2]
 		}
-		// Resolve to absolute path
 		if abs, err := filepath.Abs(sourceDir); err == nil {
 			sourceDir = abs
 		}
@@ -29,7 +44,6 @@ func main() {
 			fmt.Fprintf(os.Stderr, "init: %v\n", err)
 			os.Exit(1)
 		}
-		// Copy providers.json → ~/.ccp/config.json if not exists
 		ccpCfg := ccp.ConfigFile()
 		if _, err := os.Stat(ccpCfg); os.IsNotExist(err) {
 			src := filepath.Join(sourceDir, "providers.json")
@@ -118,36 +132,31 @@ func main() {
 		log.Fatalf("config: %v", err)
 	}
 
+	// Validate config before starting
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("config validation: %v", err)
+	}
+
+	// Initialize providers via registry
 	var providers []provider.Provider
 	for _, pc := range cfg.Providers {
-		if pc.Type == "anthropic" {
-			providers = append(providers, provider.NewPassthroughForwardAuth(pc.Name, pc.BaseURL, pc.Models))
-			log.Printf("registered anthropic provider (forward-auth): %s (%d models)", pc.Name, len(pc.Models))
-			continue
-		}
-		apiKey := os.Getenv(pc.APIKeyEnv)
-		if apiKey == "" {
-			log.Printf("warning: %s not set, skipping provider %s", pc.APIKeyEnv, pc.Name)
-			continue
-		}
-		switch pc.Type {
-		case "gemini":
-			providers = append(providers, provider.NewGemini(pc.Name, pc.BaseURL, apiKey, pc.Models))
-			log.Printf("registered gemini provider: %s (%d models)", pc.Name, len(pc.Models))
-		case "passthrough":
-			providers = append(providers, provider.NewPassthrough(pc.Name, pc.BaseURL, apiKey, pc.Models))
-			log.Printf("registered passthrough provider: %s (%d models)", pc.Name, len(pc.Models))
-		case "openai":
-			if pc.AuthFile != "" {
-				providers = append(providers, provider.NewOpenAIWithOAuth(pc.Name, pc.BaseURL, apiKey, pc.AuthFile, pc.Models))
-				log.Printf("registered openai provider (oauth): %s (%d models)", pc.Name, len(pc.Models))
-			} else {
-				providers = append(providers, provider.NewOpenAI(pc.Name, pc.BaseURL, apiKey, pc.Models))
-				log.Printf("registered openai provider: %s (%d models)", pc.Name, len(pc.Models))
+		// Resolve API key (anthropic type doesn't need one)
+		apiKey := ""
+		if pc.APIKeyEnv != "" {
+			apiKey = os.Getenv(pc.APIKeyEnv)
+			if apiKey == "" && pc.Type != "anthropic" {
+				log.Printf("warning: %s not set, skipping provider %s", pc.APIKeyEnv, pc.Name)
+				continue
 			}
-		default:
-			log.Printf("unknown provider type %q, skipping", pc.Type)
 		}
+
+		p, err := provider.Create(pc.Type, pc, apiKey)
+		if err != nil {
+			log.Printf("warning: %v, skipping provider %s", err, pc.Name)
+			continue
+		}
+		providers = append(providers, p)
+		log.Printf("registered %s provider: %s (%d models)", pc.Type, pc.Name, len(pc.Models))
 	}
 
 	if len(providers) == 0 {
@@ -161,9 +170,26 @@ func main() {
 	mux := http.NewServeMux()
 	r.Register(mux)
 
+	// Graceful shutdown
 	addr := fmt.Sprintf("127.0.0.1:%d", cfg.Port)
-	log.Printf("claude-code-proxy listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
-		log.Fatalf("server: %v", err)
+	server := &http.Server{Addr: addr, Handler: mux}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		log.Printf("claude-code-proxy %s listening on %s", Version, addr)
+		if err := server.ListenAndServe(); err != http.ErrServerClosed {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("shutting down gracefully...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown error: %v", err)
 	}
+	log.Println("stopped")
 }

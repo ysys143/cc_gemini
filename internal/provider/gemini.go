@@ -3,6 +3,7 @@ package provider
 import (
 	"bufio"
 	"bytes"
+	"cc-proxy/internal/config"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -82,6 +83,12 @@ type GeminiProvider struct {
 	cache    *ctxCache
 	sigMu    sync.RWMutex
 	sigCache map[string]string // tool_id → thoughtSignature
+}
+
+func init() {
+	Register("gemini", func(pc config.ProviderConfig, apiKey string) Provider {
+		return NewGemini(pc.Name, pc.BaseURL, apiKey, pc.Models)
+	})
 }
 
 func NewGemini(name, baseURL, apiKey string, models []string) *GeminiProvider {

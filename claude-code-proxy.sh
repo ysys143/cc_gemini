@@ -36,7 +36,9 @@ _NEWEST_SRC=$(find "$SOURCE_DIR/cmd" "$SOURCE_DIR/internal" -name "*.go" -newer 
 if [[ ! -f "$BINARY" || -n "$_NEWEST_SRC" ]]; then
   echo "building claude-code-proxy..." >&2
   mkdir -p "$CCP_HOME/bin"
-  (cd "$SOURCE_DIR" && go build -o "$BINARY" ./cmd/main.go) || { echo "build failed" >&2; exit 1; }
+  _VERSION=$(cd "$SOURCE_DIR" && git describe --tags --always 2>/dev/null || echo "dev")
+  _COMMIT=$(cd "$SOURCE_DIR" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+  (cd "$SOURCE_DIR" && go build -ldflags "-X main.Version=$_VERSION -X main.GitCommit=$_COMMIT" -o "$BINARY" ./cmd/main.go) || { echo "build failed" >&2; exit 1; }
 fi
 
 # API 키 로드

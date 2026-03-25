@@ -3,6 +3,7 @@ package provider
 import (
 	"bufio"
 	"bytes"
+	"cc-proxy/internal/config"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,15 @@ type OpenAIProvider struct {
 	apiKey   string // fallback static key
 	models   []string
 	oauthMgr *OAuthTokenManager // non-nil when auth_file is configured
+}
+
+func init() {
+	Register("openai", func(pc config.ProviderConfig, apiKey string) Provider {
+		if pc.AuthFile != "" {
+			return NewOpenAIWithOAuth(pc.Name, pc.BaseURL, apiKey, pc.AuthFile, pc.Models)
+		}
+		return NewOpenAI(pc.Name, pc.BaseURL, apiKey, pc.Models)
+	})
 }
 
 func NewOpenAI(name, baseURL, apiKey string, models []string) *OpenAIProvider {

@@ -86,7 +86,7 @@ func GenerateHTML(dumpsDir, outputPath string) error {
 
 	html := strings.Replace(string(tmpl), "%%DUMPS_JSON%%", string(dumpsJSON), 1)
 
-	if err := os.WriteFile(outputPath, []byte(html), 0644); err != nil {
+	if err := atomicWrite(outputPath, []byte(html)); err != nil {
 		return err
 	}
 

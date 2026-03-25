@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"cc-proxy/internal/config"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +21,15 @@ type PassthroughProvider struct {
 	authScheme  string // "bearer" | "x-api-key"
 	skipInject  bool   // skip SystemInjection (e.g. native Anthropic)
 	forwardAuth bool   // pass through original Authorization/x-api-key headers as-is
+}
+
+func init() {
+	Register("passthrough", func(pc config.ProviderConfig, apiKey string) Provider {
+		return NewPassthrough(pc.Name, pc.BaseURL, apiKey, pc.Models)
+	})
+	Register("anthropic", func(pc config.ProviderConfig, _ string) Provider {
+		return NewPassthroughForwardAuth(pc.Name, pc.BaseURL, pc.Models)
+	})
 }
 
 func NewPassthrough(name, baseURL, apiKey string, models []string) *PassthroughProvider {

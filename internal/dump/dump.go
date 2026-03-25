@@ -51,11 +51,38 @@ func dumpJSON(dir, name string, data interface{}) string {
 		log.Printf("dump: marshal error: %v", err)
 		return ""
 	}
-	if err := os.WriteFile(path, b, 0644); err != nil {
+	if err := atomicWrite(path, b); err != nil {
 		log.Printf("dump: write error: %v", err)
 		return ""
 	}
 	return path
+}
+
+// atomicWrite writes data to a temp file then renames it to the target path.
+// Prevents half-written files on crash.
+func atomicWrite(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 // TeeResponseWriter captures everything written to the underlying ResponseWriter.
