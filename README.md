@@ -78,18 +78,25 @@ claude -cy                # --continue + --dangerously-skip-permissions (direct)
 claude -g -p "prompt"     # Gemini headless
 ```
 
-### `ccp` — proxy entry point with `/model` switching
+### `ccp` / `cccp` — proxy entry point
 
-`ccp` starts the proxy and sets `ANTHROPIC_BASE_URL`. Inside the session, `/model` shows all registered provider models.
+`ccp` starts the proxy and sets `ANTHROPIC_BASE_URL`. Inside the session, `/model` shows all registered provider models and can be switched mid-session.
+
+> **Note:** `-p` is not used as a provider flag — it passes through to claude as `--print` (headless mode).
 
 ```zsh
-ccp                       # gemini default
+ccp                       # gemini default (interactive)
 ccp -g                    # gemini
 ccp -gl                   # glm-5
 ccp -k                    # kimi-k2.5
 ccp -q                    # qwen3-coder-plus
 ccp -m                    # MiniMax-M2.5
 ccp -o                    # gpt-4o
+ccp -p "prompt"           # headless (--print) via proxy
+
+cccp                      # ccp + --continue + --dangerously-skip-permissions
+cccp -gl                  # glm + continue + yolo
+cccp -p "prompt"          # headless + continue + yolo
 ```
 
 ## Context Caching
