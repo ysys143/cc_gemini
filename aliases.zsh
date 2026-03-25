@@ -1,0 +1,146 @@
+#!/bin/zsh
+# aliases.zsh — claude-code-proxy shell integration
+#
+# Installation:
+#   source /path/to/cc_gemini/aliases.zsh   # add to ~/.zshrc or ~/.oh-my-zsh/custom/aliases.zsh
+#
+# Usage:
+#   claude          → Anthropic Max (direct)
+#   claude -g       → Gemini via proxy
+#   claude -gl      → GLM via proxy
+#   claude -k       → Kimi via proxy
+#   claude -q       → Qwen via proxy
+#   claude -m       → MiniMax via proxy
+#   ccp             → proxy (gemini default), /model to switch
+#   ccp -gl         → proxy with glm-5
+#   ccp -o          → proxy with gpt-4o
+
+# ── Path to proxy script ──────────────────────────────────────────────────────
+_CC_PROXY_DIR="${CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}"
+
+claude-code-proxy() {
+  "$_CC_PROXY_DIR/claude-code-proxy.sh" "$@"
+}
+
+# ── claude: Anthropic Max direct + proxy provider flags ───────────────────────
+# Flags:
+#   -g / -gem / -gemini   Google Gemini
+#   -gl / -glm            GLM (z.ai)
+#   -k / -kimi            Kimi (Alibaba)
+#   -q / -qwen            Qwen3 Coder Plus
+#   -m / -minimax / -mnx  MiniMax M2.5
+#   -alibaba              Kimi (default Alibaba model)
+#   -y / --yolo           --dangerously-skip-permissions
+#   -c                    --continue
+#   -2 / -3               alternate config dir (~/.claude-2, ~/.claude-3)
+claude() {
+  local args=()
+  local use_glm=false
+  local use_alibaba=false
+  local use_gemini=false
+  local alibaba_model=""
+  local config_dir=""
+  for arg in "$@"; do
+    if [[ "$arg" == "--yolo" ]]; then
+      args+=("--dangerously-skip-permissions")
+    elif [[ "$arg" == "-gl" || "$arg" == "-glm" ]]; then
+      use_glm=true
+    elif [[ "$arg" == "-g" || "$arg" == "-gem" || "$arg" == "-gemini" || "$arg" == "-gg" ]]; then
+      use_gemini=true
+    elif [[ "$arg" == "-alibaba" ]]; then
+      use_alibaba=true
+      alibaba_model="${alibaba_model:-kimi-k2.5}"
+    elif [[ "$arg" == "-qwen" || "$arg" == "-q" ]]; then
+      use_alibaba=true
+      alibaba_model="qwen3-coder-plus"
+    elif [[ "$arg" == "-minimax" || "$arg" == "-mnx" ]]; then
+      use_alibaba=true
+      alibaba_model="MiniMax-M2.5"
+    elif [[ "$arg" == "-kimi" || "$arg" == "-k" ]]; then
+      use_alibaba=true
+      alibaba_model="kimi-k2.5"
+    elif [[ "$arg" =~ ^-[ycga123qmnkG]+$ ]]; then
+      local flags="${arg#-}"
+      for (( i=0; i<${#flags}; i++ )); do
+        case "${flags:$i:1}" in
+          y) args+=("--dangerously-skip-permissions") ;;
+          c) args+=("--continue") ;;
+          g) use_gemini=true ;;
+          G) use_gemini=true ;;
+          a) use_alibaba=true; alibaba_model="${alibaba_model:-kimi-k2.5}" ;;
+          q) use_alibaba=true; alibaba_model="qwen3-coder-plus" ;;
+          m) use_alibaba=true; alibaba_model="MiniMax-M2.5" ;;
+          n) ;;
+          k) use_alibaba=true; alibaba_model="kimi-k2.5" ;;
+          1) ;;
+          2) config_dir="$HOME/.claude-2" ;;
+          3) config_dir="$HOME/.claude-3" ;;
+        esac
+      done
+    else
+      args+=("$arg")
+    fi
+  done
+
+  local proxy_model=""
+  if $use_gemini; then
+    proxy_model="gemini-3.1-pro-preview"
+  elif $use_alibaba; then
+    proxy_model="${alibaba_model:-kimi-k2.5}"
+  elif $use_glm; then
+    proxy_model="glm-5"
+  fi
+
+  if [[ -n "$proxy_model" ]]; then
+    if [[ -n "$config_dir" ]]; then
+      CLAUDE_CONFIG_DIR="$config_dir" CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
+    else
+      CC_MODEL="$proxy_model" claude-code-proxy "${args[@]}"
+    fi
+  else
+    # Direct Anthropic (Max subscription)
+    local unset_flags=(-u ANTHROPIC_AUTH_TOKEN -u ANTHROPIC_MODEL -u ANTHROPIC_API_KEY)
+    [[ -z "$CCTRACE_PROXY" ]] && unset_flags+=(-u ANTHROPIC_BASE_URL)
+    if [[ -n "$config_dir" ]]; then
+      CLAUDE_CONFIG_DIR="$config_dir" env "${unset_flags[@]}" command claude "${args[@]}"
+    else
+      env "${unset_flags[@]}" command claude "${args[@]}"
+    fi
+  fi
+}
+
+# ── ccp: claude-code-proxy direct entry point ─────────────────────────────────
+# Starts proxy and sets ANTHROPIC_BASE_URL. /model inside the session shows
+# all registered provider models (gemini, glm, alibaba, openai).
+#
+#   ccp              gemini default
+#   ccp -g           gemini
+#   ccp -gl          glm-5
+#   ccp -k           kimi-k2.5
+#   ccp -q           qwen3-coder-plus
+#   ccp -m           MiniMax-M2.5
+#   ccp -o           gpt-4o
+ccp() {
+  local model="${CC_MODEL:-gemini-3.1-pro-preview}"
+  local args=()
+  for arg in "$@"; do
+    case "$arg" in
+      -g|-gem|-gemini|-gg) model="gemini-3.1-pro-preview" ;;
+      -gl|-glm)            model="glm-5" ;;
+      -k|-kimi)            model="kimi-k2.5" ;;
+      -q|-qwen)            model="qwen3-coder-plus" ;;
+      -m|-minimax|-mnx)    model="MiniMax-M2.5" ;;
+      -o|-openai)          model="gpt-4o" ;;
+      *)                   args+=("$arg") ;;
+    esac
+  done
+  CC_MODEL="$model" claude-code-proxy "${args[@]}"
+}
+
+# ── Legacy aliases ────────────────────────────────────────────────────────────
+claude-gemini()  { CC_MODEL="gemini-3.1-pro-preview" claude-code-proxy "$@"; }
+claude-glm()     { CC_MODEL="glm-5"                  claude-code-proxy "$@"; }
+claude-alibaba() {
+  local model="${1:-kimi-k2.5}"; shift 2>/dev/null || true
+  CC_MODEL="$model" claude-code-proxy "$@"
+}
