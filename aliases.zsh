@@ -165,18 +165,9 @@ ccp -o        # gpt-5.4 (OpenAI)
 
 Model switching requires restarting the session because ANTHROPIC_MODEL is set at startup.
 SWITCHEOF
-    cat > "$cmd_dir/use.md" << USEEOF
-Run this command to switch the active proxy model for the current session:
-
-\`\`\`bash
-$proxy_bin --set-model \$ARGUMENTS
-\`\`\`
-
-Then confirm: "Switched to model: \$ARGUMENTS (next request will route accordingly)"
-USEEOF
     # remove legacy flat file if present
     rm -f "$HOME/.claude/commands/ccp.md"
-    echo "[OK] /ccp:models /ccp:switch /ccp:use installed -> $cmd_dir/"
+    echo "[OK] /ccp:models and /ccp:switch installed -> $cmd_dir/"
     return 0
   fi
 

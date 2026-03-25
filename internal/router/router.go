@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"strings"
 )
 
@@ -15,7 +14,6 @@ type Router struct {
 	providers  []provider.Provider
 	modelIndex map[string]provider.Provider
 	defaultP   provider.Provider
-	port       int
 }
 
 // fuzzyModelScore returns how well candidate matches query (higher = better, 0 = no match).
@@ -46,7 +44,7 @@ func fuzzyModelScore(candidate, query string) int {
 	return score
 }
 
-func New(providers []provider.Provider, port int) *Router {
+func New(providers []provider.Provider) *Router {
 	idx := make(map[string]provider.Provider)
 	for _, p := range providers {
 		for _, m := range p.Models() {
@@ -57,7 +55,7 @@ func New(providers []provider.Provider, port int) *Router {
 	if len(providers) > 0 {
 		def = providers[0]
 	}
-	return &Router{providers: providers, modelIndex: idx, defaultP: def, port: port}
+	return &Router{providers: providers, modelIndex: idx, defaultP: def}
 }
 
 func (r *Router) Register(mux *http.ServeMux) {
@@ -113,15 +111,6 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 		Model string `json:"model"`
 	}
 	json.Unmarshal(body, &peek)
-
-	// Runtime model override: check /tmp/cc-proxy-<port>-model
-	if r.port > 0 {
-		if data, err := os.ReadFile(fmt.Sprintf("/tmp/cc-proxy-%d-model", r.port)); err == nil {
-			if name := strings.TrimSpace(string(data)); name != "" {
-				peek.Model = name
-			}
-		}
-	}
 
 	resolvedModel := peek.Model
 	p, ok := r.modelIndex[peek.Model]
