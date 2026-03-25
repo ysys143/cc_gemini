@@ -143,6 +143,23 @@ ccp() {
 # cccp -gl "prompt"    → glm + continue + yolo
 cccp() { ccp --continue --dangerously-skip-permissions "$@"; }
 
+# ── cc-models: 선택 가능한 모델 목록 ─────────────────────────────────────────
+# 프록시가 실행 중이어야 함 (ccp로 먼저 시작)
+cc-models() {
+  local port="${CC_PROXY_PORT:-9099}"
+  if ! curl -sf "http://localhost:${port}/health" > /dev/null 2>&1; then
+    echo "proxy not running. start with: ccp" >&2
+    return 1
+  fi
+  curl -sf "http://localhost:${port}/v1/models" | python3 -c "
+import sys, json
+data = json.load(sys.stdin).get('data', [])
+for m in data:
+    name = m.get('display_name', m.get('id',''))
+    print(f\"  {name}\")
+"
+}
+
 # ── cc-proxy-stop: 데몬 종료 ─────────────────────────────────────────────────
 cc-proxy-stop() {
   pkill -f "claude-code-proxy$" && echo "claude-code-proxy stopped" || echo "not running"
