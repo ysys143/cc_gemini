@@ -121,7 +121,7 @@ claude() {
 #   ccp -m           MiniMax-M2.5
 #   ccp -o           gpt-4o
 ccp() {
-  local model="${CC_MODEL:-claude-sonnet-4-6}"
+  local model="${CC_MODEL:-gemini-3.1-pro-preview}"
   local args=()
   local cfg="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/providers.json"
 
