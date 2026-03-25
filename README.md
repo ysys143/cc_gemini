@@ -16,17 +16,11 @@ Claude Code → Anthropic Messages API → claude-code-proxy → Gemini / GLM / 
 | Anthropic | `anthropic` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | OpenAI | `openai` | `gpt-5.4`, `gpt-5.3-codex` |
 
-Edit `providers.json` to add or remove providers/models.
+Edit `~/.ccp/config.json` (or `providers.json`) to add or remove providers/models.
 
 ## Setup
 
-### 1. Build
-
-```bash
-go build -o claude-code-proxy ./cmd/main.go
-```
-
-### 2. API Keys
+### 1. API Keys
 
 Set the keys for providers you want to use:
 
@@ -41,7 +35,7 @@ export OPENAI_API_KEY=...       # optional if using codex OAuth (~/.codex/auth.j
 
 Providers without a key are skipped at startup.
 
-### 3. Shell Integration
+### 2. Shell Integration
 
 Source `proxy-alias.zsh` in your shell config:
 
@@ -50,12 +44,30 @@ Source `proxy-alias.zsh` in your shell config:
 source /path/to/cc_gemini/proxy-alias.zsh
 ```
 
-Set the proxy directory if different from the default:
+### 3. Initialize
 
-```zsh
-export CC_PROXY_DIR="$HOME/Documents/GitHub/cc_gemini"
-source "$CC_PROXY_DIR/proxy-alias.zsh"
+```bash
+ccp init
 ```
+
+This creates the `~/.ccp/` home directory:
+
+```
+~/.ccp/
+├── config.json              # providers config (copied from source)
+├── source                   # source directory path (for auto-rebuild)
+├── bin/
+│   └── claude-code-proxy    # compiled binary
+├── sessions/
+│   └── {session-id}/        # per-session data
+│       ├── model            # model override
+│       ├── dumps/           # request/response JSON dumps
+│       └── message.html     # auto-generated analysis viewer
+└── logs/
+    └── proxy.log            # shared proxy log
+```
+
+Slash commands (`/ccp:models`, `/ccp:switch`, `/ccp:use`) are installed to `~/.claude/commands/ccp/`.
 
 ## Usage
 
@@ -80,30 +92,84 @@ claude -g -p "prompt"     # Gemini headless
 
 ### `ccp` / `cccp` — proxy entry point
 
-`ccp` starts the proxy and sets `ANTHROPIC_BASE_URL`. Inside the session, `/model` shows all registered provider models and can be switched mid-session.
+`ccp` starts the proxy and sets `ANTHROPIC_BASE_URL`. Each session gets a unique ID for isolated model overrides and dumps.
 
 > **Note:** `-p` is not used as a provider flag — it passes through to claude as `--print` (headless mode).
 
 ```zsh
-ccp                       # gemini default (interactive)
+ccp                       # default model (interactive)
 ccp -g                    # gemini
 ccp -gl                   # glm-5
 ccp -k                    # kimi-k2.5
 ccp -q                    # qwen3-coder-plus
 ccp -m                    # MiniMax-M2.5
-ccp -o                    # gpt-4o
+ccp -o                    # gpt-5.4
 ccp -p "prompt"           # headless (--print) via proxy
 
 cccp                      # ccp + --continue + --dangerously-skip-permissions
 cccp -gl                  # glm + continue + yolo
-cccp -p "prompt"          # headless + continue + yolo
 ```
+
+### Session Management
+
+Each `ccp` session gets a unique ID. The proxy is shared (single process), but model overrides and dumps are per-session.
+
+```zsh
+# Inside a Claude Code session:
+/ccp:use gemini-3-flash   # switch model for THIS session only
+/ccp:models                # list all available models
+
+# From shell:
+ccp sessions               # list all sessions with dump counts
+ccp analyze <session-id>   # open session analysis in browser
+```
+
+## Request Dump & Analysis
+
+Capture all API request/response traffic for debugging and analysis.
+
+### Enable
+
+```bash
+CC_PROXY_DUMP=1 ccp -g
+```
+
+Dumps are saved to `~/.ccp/sessions/{session-id}/dumps/` as timestamped JSON pairs (`*-req.json` + `*-res.json`). An HTML viewer (`message.html`) is auto-generated after each response.
+
+### Analyze
+
+```bash
+# Auto-generated during session (if CC_PROXY_DUMP=1):
+open ~/.ccp/sessions/<id>/message.html
+
+# Manual generation:
+ccp analyze <session-id>
+
+# Or directly:
+claude-code-proxy --analyze <session-id>
+```
+
+The HTML viewer shows:
+- Session timeline with request sizes
+- System prompt / tools / messages breakdown (pie chart)
+- Per-request detail with collapsible content blocks
+- Response token usage and rate limit visualization
+- Side-by-side request comparison
+
+### Auto-Cleanup
+
+Old sessions are automatically removed. Default retention: 7 days.
+
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `CC_PROXY_DUMP` | `0` | Set to `1` to enable dump capture |
+| `CCP_DUMP_RETENTION_DAYS` | `7` | Days to keep old sessions |
 
 ## Context Caching
 
 ### Gemini — explicit `cachedContents` API
 
-Conversation history is cached server-side. Requires ≥ 32K tokens (~50K chars).
+Conversation history is cached server-side. Requires >= 32K tokens (~50K chars).
 
 ```
 Turn 2+:  messages[:N-1]  →  cachedContents (system + history)
@@ -124,7 +190,7 @@ ctx_cache hit: cachedContents/xxx
 
 ### OpenAI — automatic prompt caching
 
-OpenAI caches repeated prompt prefixes transparently (≥ 1024 tokens). Cached token count is mapped to `cache_read_input_tokens` in the Anthropic response.
+OpenAI caches repeated prompt prefixes transparently (>= 1024 tokens). Cached token count is mapped to `cache_read_input_tokens` in the Anthropic response.
 
 ### OpenAI — OAuth (codex)
 
@@ -132,7 +198,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 
 ## Configuration
 
-`providers.json` — list of provider configs:
+`~/.ccp/config.json` (or `providers.json` in source directory):
 
 ```json
 [
@@ -149,7 +215,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
     "base_url": "https://api.openai.com",
     "api_key_env": "OPENAI_API_KEY",
     "auth_file": "~/.codex/auth.json",
-    "models": ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini"]
+    "models": ["gpt-5.4", "gpt-5.3-codex"]
   }
 ]
 ```
@@ -159,19 +225,37 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 | `type` | `gemini` \| `passthrough` \| `anthropic` \| `openai` |
 | `api_key_env` | Env var name for the API key |
 | `auth_file` | (OpenAI only) Path to codex OAuth file |
+| `flags` | Short flag aliases (e.g., `{"g": "gemini-3.1-pro-preview"}`) |
+
+## Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CCP_HOME` | `~/.ccp` | Home directory for all CCP data |
+| `CC_PROXY_PORT` | `9099` | Proxy listen port |
+| `CC_PROXY_DUMP` | `0` | Enable request/response dumping |
+| `CCP_DUMP_RETENTION_DAYS` | `7` | Auto-cleanup retention period |
+| `CC_MODEL` | `claude-sonnet-4-6` | Default model |
+| `GEMINI_CACHE_TTL` | `3600` | Gemini cache TTL (seconds) |
+| `GEMINI_CACHE_MIN_CHARS` | `50000` | Min chars for Gemini caching |
 
 ## Files
 
 | File | Description |
 |------|-------------|
 | `cmd/main.go` | Entry point — loads providers, starts HTTP server |
+| `internal/ccp/home.go` | `~/.ccp/` home directory helpers |
+| `internal/config/config.go` | Config loader (`~/.ccp/config.json` + fallback) |
+| `internal/dump/dump.go` | Session-aware request/response capture |
+| `internal/dump/analyze.go` | HTML viewer generator (Go port) |
+| `internal/dump/cleanup.go` | Auto-cleanup goroutine |
+| `internal/dump/template.html` | Embedded HTML template for viewer |
 | `internal/provider/gemini.go` | Gemini translation + context caching |
 | `internal/provider/openai.go` | OpenAI translation + streaming tool calls |
 | `internal/provider/openai_auth.go` | OAuth token manager (codex auth) |
 | `internal/provider/passthrough.go` | Passthrough for Anthropic-compatible APIs |
-| `internal/router/router.go` | Model-name based routing |
-| `internal/config/config.go` | providers.json loader |
-| `providers.json` | Provider/model configuration |
-| `claude-code-proxy.sh` | Launcher — builds binary, starts proxy, runs claude |
-| `proxy-alias.zsh` | Shell integration (`claude` wrapper + `ccp`) |
-| `docs/cache-analysis.md` | Cache strategy comparison (Gemini / OpenAI Chat / OpenAI Responses API) |
+| `internal/router/router.go` | Model routing + session extraction |
+| `providers.json` | Provider/model configuration (source copy) |
+| `claude-code-proxy.sh` | Launcher — builds, starts proxy, runs claude |
+| `proxy-alias.zsh` | Shell integration (`claude` + `ccp` + `cccp`) |
+| `docs/cache-analysis.md` | Cache strategy comparison |
