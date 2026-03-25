@@ -180,7 +180,7 @@ USEEOF
     for d in "$sessions_dir"/*/; do
       [[ -d "$d" ]] || continue
       local sid="$(basename "$d")"
-      local dump_count=$(ls "$d/dumps/"*-req.json 2>/dev/null | wc -l | tr -d ' ')
+      local dump_count=$(find "$d/dumps" -name '*-req.json' 2>/dev/null | wc -l | tr -d ' ')
       local has_html=$([[ -f "$d/message.html" ]] && echo "html" || echo "")
       local has_model=$([[ -f "$d/model" ]] && echo "model=$(cat "$d/model")" || echo "")
       echo "  $sid  dumps=$dump_count  $has_html  $has_model"
