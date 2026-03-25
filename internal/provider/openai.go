@@ -984,9 +984,10 @@ func (o *OpenAIProvider) handleResponsesNonStreamViaSSE(w http.ResponseWriter, r
 
 	var curEventType string
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 1<<20), 10<<20)
 	for scanner.Scan() {
 		line := scanner.Text()
-		log.Printf("[wham-dbg] %q", line)
+		if len(line) < 200 { log.Printf("[wham-dbg] %q", line) } else { log.Printf("[wham-dbg] data len=%d", len(line)) }
 		if strings.HasPrefix(line, "event:") {
 			curEventType = strings.TrimSpace(line[6:])
 			continue
@@ -1210,9 +1211,10 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 
 	var currentEventType string
 	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 1<<20), 10<<20) // 10MB: WHAM data lines can be large
 	for scanner.Scan() {
 		line := scanner.Text()
-		log.Printf("[wham-dbg] %q", line) // temporary: remove after confirming SSE format
+		if len(line) < 200 { log.Printf("[wham-dbg] %q", line) } else { log.Printf("[wham-dbg] data len=%d", len(line)) }
 		if strings.HasPrefix(line, "event:") {
 			currentEventType = strings.TrimSpace(line[6:])
 			continue
@@ -1322,6 +1324,9 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 	w.Write(sse("message_stop", map[string]interface{}{"type": "message_stop"}))
 	if flusher != nil {
 		flusher.Flush()
+	}
+	if err := scanner.Err(); err != nil {
+		log.Printf("[wham] scanner error: %v", err)
 	}
 	log.Printf("openai responses stream done: in=%d out=%d stop=%s", inputTokens, outputTokens, stopReason)
 	return nil
