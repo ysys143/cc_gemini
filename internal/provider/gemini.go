@@ -75,20 +75,23 @@ func (c *ctxCache) evict() {
 // ─── GeminiProvider ───────────────────────────────────────────────────────────
 
 type GeminiProvider struct {
-	name    string
-	baseURL string
-	apiKey  string
-	models  []string
-	cache   *ctxCache
+	name     string
+	baseURL  string
+	apiKey   string
+	models   []string
+	cache    *ctxCache
+	sigMu    sync.RWMutex
+	sigCache map[string]string // tool_id → thoughtSignature
 }
 
 func NewGemini(name, baseURL, apiKey string, models []string) *GeminiProvider {
 	return &GeminiProvider{
-		name:    name,
-		baseURL: baseURL,
-		apiKey:  apiKey,
-		models:  models,
-		cache:   newCtxCache(),
+		name:     name,
+		baseURL:  baseURL,
+		apiKey:   apiKey,
+		models:   models,
+		cache:    newCtxCache(),
+		sigCache: make(map[string]string),
 	}
 }
 
@@ -219,10 +222,7 @@ func (g *GeminiProvider) buildTools(body map[string]json.RawMessage) []interface
 }
 
 func (g *GeminiProvider) buildGenConfig(body map[string]json.RawMessage) map[string]interface{} {
-	cfg := map[string]interface{}{
-		// Disable thinking: thought_signature roundtrip not supported in Anthropic format
-		"thinkingConfig": map[string]interface{}{"thinkingBudget": 0},
-	}
+	cfg := map[string]interface{}{}
 	if v, ok := body["max_tokens"]; ok {
 		var n int
 		if json.Unmarshal(v, &n) == nil {
@@ -244,7 +244,7 @@ func (g *GeminiProvider) buildGenConfig(body map[string]json.RawMessage) map[str
 	return cfg
 }
 
-func contentToGeminiParts(content json.RawMessage) []map[string]interface{} {
+func (g *GeminiProvider) contentToGeminiParts(content json.RawMessage) []map[string]interface{} {
 	// string form
 	var s string
 	if err := json.Unmarshal(content, &s); err == nil {
@@ -274,12 +274,15 @@ func contentToGeminiParts(content json.RawMessage) []map[string]interface{} {
 				parts = append(parts, map[string]interface{}{"fileData": map[string]interface{}{"fileUri": src["url"]}})
 			}
 		case "tool_use":
-			parts = append(parts, map[string]interface{}{
-				"functionCall": map[string]interface{}{
-					"name": b["name"],
-					"args": b["input"],
-				},
-			})
+			toolID, _ := b["id"].(string)
+			fc := map[string]interface{}{"name": b["name"], "args": b["input"]}
+			part := map[string]interface{}{"functionCall": fc}
+			g.sigMu.RLock()
+			if sig, ok := g.sigCache[toolID]; ok {
+				part["thoughtSignature"] = sig
+			}
+			g.sigMu.RUnlock()
+			parts = append(parts, part)
 		case "tool_result":
 			raw := b["content"]
 			var text string
@@ -321,7 +324,7 @@ func firstStr(vals ...interface{}) string {
 	return ""
 }
 
-func msgsToGeminiContents(messages []map[string]json.RawMessage) []map[string]interface{} {
+func (g *GeminiProvider) msgsToGeminiContents(messages []map[string]json.RawMessage) []map[string]interface{} {
 	var out []map[string]interface{}
 	for _, msg := range messages {
 		var role string
@@ -331,7 +334,7 @@ func msgsToGeminiContents(messages []map[string]json.RawMessage) []map[string]in
 		} else {
 			role = "user"
 		}
-		parts := contentToGeminiParts(msg["content"])
+		parts := g.contentToGeminiParts(msg["content"])
 		if len(parts) > 0 {
 			out = append(out, map[string]interface{}{"role": role, "parts": parts})
 		}
@@ -431,7 +434,7 @@ func (g *GeminiProvider) buildRequest(body map[string]json.RawMessage, geminiMod
 	var cacheName string
 	split := findCacheSplit(messages)
 	if split > 0 {
-		cachedContents := msgsToGeminiContents(messages[:split])
+		cachedContents := g.msgsToGeminiContents(messages[:split])
 		if len(cachedContents) > 0 {
 			cacheName = g.getOrCreateCache(geminiModel, systemInstruction, cachedContents)
 		}
@@ -440,10 +443,10 @@ func (g *GeminiProvider) buildRequest(body map[string]json.RawMessage, geminiMod
 	geminiBody := map[string]interface{}{}
 	if cacheName != "" {
 		geminiBody["cachedContent"] = cacheName
-		geminiBody["contents"] = msgsToGeminiContents(messages[split:])
+		geminiBody["contents"] = g.msgsToGeminiContents(messages[split:])
 		log.Printf("Using ctx_cache %s  fresh_msgs=%d", cacheName, len(messages[split:]))
 	} else {
-		geminiBody["contents"] = msgsToGeminiContents(messages)
+		geminiBody["contents"] = g.msgsToGeminiContents(messages)
 		geminiBody["systemInstruction"] = systemInstruction
 	}
 	if tools != nil {
@@ -588,6 +591,11 @@ func (g *GeminiProvider) handleStream(w http.ResponseWriter, r *http.Request, mo
 					textBlockOpen = false
 				}
 				toolID := fmt.Sprintf("toolu_%x", sha256.Sum256([]byte(fmt.Sprintf("%d%v", toolIndex, time.Now()))))[:28]
+				if sig, ok := part["thoughtSignature"].(string); ok && sig != "" {
+					g.sigMu.Lock()
+					g.sigCache[toolID] = sig
+					g.sigMu.Unlock()
+				}
 				args := fc["args"]
 				if args == nil {
 					args = map[string]interface{}{}
@@ -713,6 +721,11 @@ func (g *GeminiProvider) writeNonStreamResponse(w http.ResponseWriter, resp *htt
 			contentBlocks = append(contentBlocks, map[string]interface{}{"type": "text", "text": text})
 		} else if fc, ok := part["functionCall"].(map[string]interface{}); ok {
 			toolID := fmt.Sprintf("toolu_%x", sha256.Sum256([]byte(fmt.Sprintf("%v", fc))))[:28]
+			if sig, ok := part["thoughtSignature"].(string); ok && sig != "" {
+				g.sigMu.Lock()
+				g.sigCache[toolID] = sig
+				g.sigMu.Unlock()
+			}
 			contentBlocks = append(contentBlocks, map[string]interface{}{
 				"type":  "tool_use",
 				"id":    toolID,
@@ -766,7 +779,7 @@ func (g *GeminiProvider) buildRequestNocache(rawBody []byte, model string) (map[
 	}
 
 	geminiBody := map[string]interface{}{
-		"contents":          msgsToGeminiContents(messages),
+		"contents":          g.msgsToGeminiContents(messages),
 		"systemInstruction": systemInstruction,
 	}
 	if tools != nil {
