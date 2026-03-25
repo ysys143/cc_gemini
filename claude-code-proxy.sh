@@ -43,7 +43,7 @@ fi
 
 # API 키 로드
 # API 키 로드: CCP_ENV_FILE → ~/.ccp/env
-_CCP_ENV="${CCP_ENV_FILE:-$CCP_HOME/env}"
+_CCP_ENV="${CCP_ENV_FILE:-$CCP_HOME/.env}"
 if [[ -f "$_CCP_ENV" ]]; then
   set -a; source "$_CCP_ENV"; set +a
 fi
