@@ -38,6 +38,7 @@ claude() {
   local use_glm=false
   local use_alibaba=false
   local use_gemini=false
+  local use_openai=false
   local alibaba_model=""
   local config_dir=""
   for arg in "$@"; do
@@ -59,6 +60,8 @@ claude() {
     elif [[ "$arg" == "-kimi" || "$arg" == "-k" ]]; then
       use_alibaba=true
       alibaba_model="kimi-k2.5"
+    elif [[ "$arg" == "-o" || "$arg" == "-openai" ]]; then
+      use_openai=true
     elif [[ "$arg" =~ ^-[ycga123qmnkG]+$ ]]; then
       local flags="${arg#-}"
       for (( i=0; i<${#flags}; i++ )); do
@@ -89,6 +92,8 @@ claude() {
     proxy_model="${alibaba_model:-kimi-k2.5}"
   elif $use_glm; then
     proxy_model="glm-5"
+  elif $use_openai; then
+    proxy_model="gpt-5.4"
   fi
 
   if [[ -n "$proxy_model" ]]; then
