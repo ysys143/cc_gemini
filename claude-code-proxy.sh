@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# claude-code-proxy: 다중 provider 프록시 경유 Claude Code 실행
+#
+# Usage:
+#   ./claude-code-proxy.sh                              # interactive, default model
+#   CC_MODEL=glm-5 ./claude-code-proxy.sh              # GLM 모델 사용
+#   CC_MODEL=kimi-k2.5 ./claude-code-proxy.sh -p "..."
+#   CC_PROXY_PORT=9099 ./claude-code-proxy.sh
+#
+# 환경변수:
+#   CC_MODEL        사용할 모델명 (providers.json에 정의된 것)
+#   CC_PROXY_PORT   프록시 포트 (기본: 9099)
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PROXY_PORT="${CC_PROXY_PORT:-9099}"
+MODEL="${CC_MODEL:-gemini-3.1-pro-preview}"
+BINARY="$SCRIPT_DIR/claude-code-proxy"
+LOG="/tmp/claude-code-proxy.log"
+
+# 바이너리 없으면 빌드
+if [[ ! -f "$BINARY" ]]; then
+  echo "building claude-code-proxy..." >&2
+  go build -o "$BINARY" "$SCRIPT_DIR/cmd/main.go" || { echo "build failed" >&2; exit 1; }
+fi
+
+# 이전 프록시 정리 후 시작
+pkill -f "claude-code-proxy$" 2>/dev/null; sleep 0.2
+"$BINARY" >> "$LOG" 2>&1 &
+PROXY_PID=$!
+
+# 프록시 준비 대기
+for i in {1..20}; do
+  sleep 0.3
+  curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
+done
+
+# 종료 시 프록시 함께 종료
+cleanup() { kill "$PROXY_PID" 2>/dev/null; }
+trap cleanup EXIT INT TERM
+
+# Claude Code 실행
+ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
+ANTHROPIC_API_KEY="dummy" \
+ANTHROPIC_MODEL="$MODEL" \
+command claude "$@"
