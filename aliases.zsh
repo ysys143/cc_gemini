@@ -130,7 +130,7 @@ ccp() {
       -k|-kimi)            model="kimi-k2.5" ;;
       -q|-qwen)            model="qwen3-coder-plus" ;;
       -m|-minimax|-mnx)    model="MiniMax-M2.5" ;;
-      -o|-openai)          model="gpt-5" ;;
+      -o|-openai)          model="gpt-5.4" ;;
       *)                   args+=("$arg") ;;
     esac
   done
