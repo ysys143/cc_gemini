@@ -1,128 +1,170 @@
-# cc-gemini
+# claude-code-proxy
 
-Anthropic Messages API -> Gemini API proxy for using Claude Code with Google Gemini models.
-
-## How it works
+Multi-provider proxy for Claude Code. Routes Anthropic Messages API requests to Gemini, GLM, Alibaba DashScope, OpenAI, or native Anthropic — selected by model name.
 
 ```
-Claude Code -> Anthropic Messages API -> proxy.py -> Gemini API
+Claude Code → Anthropic Messages API → claude-code-proxy → Gemini / GLM / Alibaba / OpenAI / Anthropic
 ```
 
-`proxy.py` translates requests/responses between the two formats, including:
-- Message role mapping (`assistant` <-> `model`)
-- Content block conversion (text, image, tool_use, tool_result)
-- Tool schema sanitization for Gemini compatibility
-- `thoughtSignature` preservation for Gemini thinking models
-- Streaming SSE format translation
-- System prompt injection for coding-focused behavior
-- **Gemini Context Caching**: system instruction + conversation history cached server-side via `cachedContents` API (~90% token reduction for long sessions)
+## Providers
+
+| Provider | Type | Models |
+|----------|------|--------|
+| Google Gemini | `gemini` | `gemini-3.1-pro-preview`, `gemini-3.1-flash-lite-preview`, `gemini-3-flash-preview` |
+| GLM (z.ai) | `passthrough` | `glm-5`, `glm-4.7` |
+| Alibaba DashScope | `passthrough` | `kimi-k2.5`, `qwen3-coder-plus`, `MiniMax-M2.5` |
+| Anthropic | `anthropic` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
+| OpenAI | `openai` | `gpt-4o`, `gpt-4o-mini`, `o3`, `o4-mini` |
+
+Edit `providers.json` to add or remove providers/models.
 
 ## Setup
 
+### 1. Build
+
 ```bash
-# .env
-GEMINI_API_KEY=your_key_here
+go build -o claude-code-proxy ./cmd/main.go
+```
+
+### 2. API Keys
+
+Set the keys for providers you want to use:
+
+```bash
+# ~/.oh-my-zsh/custom/apikey.env  (or any env file sourced at shell init)
+export GEMINI_API_KEY=...
+export ZHIPU_API_KEY=...
+export ALIBABA_API_KEY=...
+export ANTHROPIC_API_KEY=...
+export OPENAI_API_KEY=...       # optional if using codex OAuth (~/.codex/auth.json)
+```
+
+Providers without a key are skipped at startup.
+
+### 3. Shell Integration
+
+Source `aliases.zsh` in your shell config:
+
+```zsh
+# ~/.zshrc  or  ~/.oh-my-zsh/custom/aliases.zsh
+source /path/to/cc_gemini/aliases.zsh
+```
+
+Set the proxy directory if different from the default:
+
+```zsh
+export CC_PROXY_DIR="$HOME/Documents/GitHub/cc_gemini"
+source "$CC_PROXY_DIR/aliases.zsh"
 ```
 
 ## Usage
 
-### Direct
-
-```bash
-./cc-gemini.sh                        # interactive (default model)
-./cc-gemini.sh -p "your prompt"       # headless / print mode
-GEMINI_MODEL=gemini-3-flash-preview ./cc-gemini.sh
-GEMINI_PROXY_PORT=9099 ./cc-gemini.sh
-```
-
-All arguments are forwarded to `claude`. Script config uses env vars only.
-
-### Via aliases.zsh (recommended)
-
-Add to `~/.oh-my-zsh/custom/aliases.zsh`:
+### `claude` — Anthropic Max direct + provider flags
 
 ```zsh
-claude-gemini() {
-  /path/to/cc_gemini/cc-gemini.sh "$@"
-}
+claude                    # Anthropic Max (direct, no proxy)
+claude -g                 # Google Gemini
+claude -gl                # GLM
+claude -k                 # Kimi (Alibaba)
+claude -q                 # Qwen3 Coder Plus
+claude -m                 # MiniMax M2.5
 ```
 
-Then extend your `claude()` wrapper to support a `-gem` / `-G` flag:
+Flags compose with standard Claude Code flags:
 
 ```zsh
-claude() {
-  local args=()
-  local use_gemini=false
-
-  for arg in "$@"; do
-    if [[ "$arg" == "-gem" || "$arg" == "-gemini" || "$arg" == "-gg" ]]; then
-      use_gemini=true
-    elif [[ "$arg" =~ ^-[yG]+$ ]]; then
-      [[ "$arg" == *G* ]] && use_gemini=true
-      [[ "$arg" == *y* ]] && args+=("--dangerously-skip-permissions")
-    else
-      args+=("$arg")
-    fi
-  done
-
-  if $use_gemini; then
-    claude-gemini "${args[@]}"
-  else
-    command claude "${args[@]}"
-  fi
-}
+claude -gy                # Gemini + --dangerously-skip-permissions
+claude -cy                # --continue + --dangerously-skip-permissions (direct)
+claude -g -p "prompt"     # Gemini headless
 ```
 
-**Invocation examples:**
+### `ccp` — proxy entry point with `/model` switching
 
-```bash
-claude -gem                    # interactive via Gemini
-claude -G                      # short flag
-claude -gg                     # alias
-claude -G -p "explain this"    # headless via Gemini
-claude -Gy                     # Gemini + skip permissions (yolo)
+`ccp` starts the proxy and sets `ANTHROPIC_BASE_URL`. Inside the session, `/model` shows all registered provider models.
+
+```zsh
+ccp                       # gemini default
+ccp -g                    # gemini
+ccp -gl                   # glm-5
+ccp -k                    # kimi-k2.5
+ccp -q                    # qwen3-coder-plus
+ccp -m                    # MiniMax-M2.5
+ccp -o                    # gpt-4o
 ```
 
 ## Context Caching
 
-The proxy automatically caches the system prompt and previous conversation turns using the Gemini `cachedContents` API.
+### Gemini — explicit `cachedContents` API
+
+Conversation history is cached server-side. Requires ≥ 32K tokens (~50K chars).
 
 ```
-Turn 2+:  messages[:N-1]  ->  CachedContent (system + history)
-          messages[N-1]   ->  fresh (current user message)
-          tools           ->  always in request body (not cached)
+Turn 2+:  messages[:N-1]  →  cachedContents (system + history)
+          messages[N]     →  fresh (current user message only)
 ```
 
-Cache is keyed by SHA256(model + system + history). Hits are logged:
+Cache is keyed by `sha256(model + system + history)`. Hits are logged:
 
 ```
 ctx_cache created: cachedContents/xxx  turns=4  ~82340 chars
 ctx_cache hit: cachedContents/xxx
-cache savings: 45230/47100 tokens cached (96%)
 ```
 
-Configure via env vars:
+| Env var | Default | Description |
+|---------|---------|-------------|
+| `GEMINI_CACHE_TTL` | `3600` | TTL in seconds |
+| `GEMINI_CACHE_MIN_CHARS` | `50000` | Min content size before caching |
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `GEMINI_CACHE_TTL` | `3600` | Cache TTL in seconds |
-| `GEMINI_CACHE_MIN_CHARS` | `50000` | Min content size before caching (~32K tokens) |
+### OpenAI — automatic prompt caching
 
-## Available models
+OpenAI caches repeated prompt prefixes transparently (≥ 1024 tokens). Cached token count is mapped to `cache_read_input_tokens` in the Anthropic response.
 
-| Model | Description |
+### OpenAI — OAuth (codex)
+
+If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its `access_token` automatically, with auto-refresh via the OpenAI OAuth endpoint. Falls back to `OPENAI_API_KEY` if refresh fails.
+
+## Configuration
+
+`providers.json` — list of provider configs:
+
+```json
+[
+  {
+    "name": "gemini",
+    "type": "gemini",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "api_key_env": "GEMINI_API_KEY",
+    "models": ["gemini-3.1-pro-preview"]
+  },
+  {
+    "name": "openai",
+    "type": "openai",
+    "base_url": "https://api.openai.com",
+    "api_key_env": "OPENAI_API_KEY",
+    "auth_file": "~/.codex/auth.json",
+    "models": ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini"]
+  }
+]
+```
+
+| Field | Description |
 |-------|-------------|
-| `gemini-3.1-pro-preview` | Most capable (default) |
-| `gemini-3.1-flash-lite-preview` | Lightweight |
-| `gemini-3-flash-preview` | Fast |
-
-Switch models mid-session with `/model <name>`.
+| `type` | `gemini` \| `passthrough` \| `anthropic` \| `openai` |
+| `api_key_env` | Env var name for the API key |
+| `auth_file` | (OpenAI only) Path to codex OAuth file |
 
 ## Files
 
 | File | Description |
 |------|-------------|
-| `proxy.py` | FastAPI proxy server (port 9099) |
-| `cc-gemini.sh` | Launcher script — starts proxy, forwards all args to `claude` |
-| `start.sh` | Run proxy standalone |
-| `.env` | `GEMINI_API_KEY` |
+| `cmd/main.go` | Entry point — loads providers, starts HTTP server |
+| `internal/provider/gemini.go` | Gemini translation + context caching |
+| `internal/provider/openai.go` | OpenAI translation + streaming tool calls |
+| `internal/provider/openai_auth.go` | OAuth token manager (codex auth) |
+| `internal/provider/passthrough.go` | Passthrough for Anthropic-compatible APIs |
+| `internal/router/router.go` | Model-name based routing |
+| `internal/config/config.go` | providers.json loader |
+| `providers.json` | Provider/model configuration |
+| `claude-code-proxy.sh` | Launcher — builds binary, starts proxy, runs claude |
+| `aliases.zsh` | Shell integration (`claude` wrapper + `ccp`) |
+| `docs/cache-analysis.md` | Cache strategy comparison (Gemini / OpenAI Chat / OpenAI Responses API) |
