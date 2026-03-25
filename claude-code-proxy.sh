@@ -42,10 +42,11 @@ if [[ ! -f "$BINARY" || -n "$_NEWEST_SRC" ]]; then
 fi
 
 # API 키 로드
-# API 키 로드: CCP_ENV_FILE → ~/.ccp/env → 레거시 경로 순서
+# API 키 로드: CCP_ENV_FILE → ~/.ccp/env
 _CCP_ENV="${CCP_ENV_FILE:-$CCP_HOME/env}"
-[[ -f "$_CCP_ENV" ]] || _CCP_ENV="$HOME/.oh-my-zsh/custom/apikey.env"
-set -a; source "$_CCP_ENV" 2>/dev/null; set +a
+if [[ -f "$_CCP_ENV" ]]; then
+  set -a; source "$_CCP_ENV"; set +a
+fi
 
 # 세션 ID 생성
 SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]' | cut -c1-8)
