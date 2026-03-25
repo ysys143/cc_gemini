@@ -1,6 +1,7 @@
 package router
 
 import (
+	"cc-proxy/internal/dump"
 	"cc-proxy/internal/provider"
 	"encoding/json"
 	"fmt"
@@ -162,10 +163,25 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	}
 
 	log.Printf("→ model=%s provider=%s", resolvedModel, p.Name())
+
+	// Dump capture: wrap ResponseWriter if dump is enabled
+	var tw *dump.TeeResponseWriter
+	var ts string
+	if dump.Enabled() {
+		ts = dump.SaveRequest(body)
+		tw = dump.NewTeeResponseWriter(w)
+		w = tw
+	}
+
 	if err := p.Handle(w, req, body); err != nil {
 		log.Printf("provider error: %v", err)
 		if w.Header().Get("Content-Type") == "" {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
+	}
+
+	// Dump response after provider completes
+	if tw != nil {
+		go dump.SaveResponse(ts, tw)
 	}
 }
