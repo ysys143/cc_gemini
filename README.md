@@ -14,7 +14,7 @@ Claude Code → Anthropic Messages API → claude-code-proxy → Gemini / GLM / 
 | GLM (z.ai) | `passthrough` | `glm-5`, `glm-4.7` |
 | Alibaba DashScope | `passthrough` | `kimi-k2.5`, `qwen3-coder-plus`, `MiniMax-M2.5` |
 | Anthropic | `anthropic` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
-| OpenAI | `openai` | `gpt-5.4`, `gpt-5.3-codexx`, `o3`, `o4-mini` |
+| OpenAI | `openai` | `gpt-5.4`, `gpt-5.3-codex` |
 
 Edit `providers.json` to add or remove providers/models.
 
