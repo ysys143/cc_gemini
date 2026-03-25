@@ -54,6 +54,7 @@ claude() {
               y) args+=("--dangerously-skip-permissions") ;;
               c) args+=("--continue") ;;
               g) proxy_model="gemini-3.1-pro-preview" ;;
+              1|2|3|n) ;;
               *)
                 local r
                 r=$("$_CCP_BIN" --model-for "$ch" 2>/dev/null)
