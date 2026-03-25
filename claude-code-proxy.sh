@@ -26,19 +26,22 @@ fi
 # API 키 로드
 set -a; source ~/.oh-my-zsh/custom/apikey.env 2>/dev/null; set +a
 
-# 이전 프록시 정리 후 시작
-pkill -f "claude-code-proxy$" 2>/dev/null; sleep 0.2
-"$BINARY" >> "$LOG" 2>&1 &
-PROXY_PID=$!
+# 이미 떠 있으면 재활용, 없으면 새로 시작
+PROXY_PID=""
+if curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null 2>&1; then
+  echo "claude-code-proxy already running on :${PROXY_PORT}, reusing" >&2
+else
+  "$BINARY" >> "$LOG" 2>&1 &
+  PROXY_PID=$!
+  # 프록시 준비 대기
+  for i in {1..20}; do
+    sleep 0.3
+    curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
+  done
+fi
 
-# 프록시 준비 대기
-for i in {1..20}; do
-  sleep 0.3
-  curl -sf "http://localhost:${PROXY_PORT}/health" > /dev/null && break
-done
-
-# 종료 시 프록시 함께 종료
-cleanup() { kill "$PROXY_PID" 2>/dev/null; }
+# 직접 시작한 경우에만 종료 시 프록시 함께 종료
+cleanup() { [[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" 2>/dev/null; }
 trap cleanup EXIT INT TERM
 
 # Claude Code 실행
