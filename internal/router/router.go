@@ -118,6 +118,14 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	if data, err := os.ReadFile(fmt.Sprintf("/tmp/cc-proxy-%d-model", r.port)); err == nil {
 		if name := strings.TrimSpace(string(data)); name != "" {
 			peek.Model = name
+			// also update body so the provider sees the overridden model name
+			var m map[string]interface{}
+			if json.Unmarshal(body, &m) == nil {
+				m["model"] = name
+				if b, err := json.Marshal(m); err == nil {
+					body = b
+				}
+			}
 		}
 	}
 
