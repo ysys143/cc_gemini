@@ -43,18 +43,18 @@ Providers without a key are skipped at startup.
 
 ### 3. Shell Integration
 
-Source `aliases.zsh` in your shell config:
+Source `proxy-alias.zsh` in your shell config:
 
 ```zsh
-# ~/.zshrc  or  ~/.oh-my-zsh/custom/aliases.zsh
-source /path/to/cc_gemini/aliases.zsh
+# ~/.zshrc  or  ~/.oh-my-zsh/custom/proxy-alias.zsh
+source /path/to/cc_gemini/proxy-alias.zsh
 ```
 
 Set the proxy directory if different from the default:
 
 ```zsh
 export CC_PROXY_DIR="$HOME/Documents/GitHub/cc_gemini"
-source "$CC_PROXY_DIR/aliases.zsh"
+source "$CC_PROXY_DIR/proxy-alias.zsh"
 ```
 
 ## Usage
@@ -173,5 +173,5 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 | `internal/config/config.go` | providers.json loader |
 | `providers.json` | Provider/model configuration |
 | `claude-code-proxy.sh` | Launcher — builds binary, starts proxy, runs claude |
-| `aliases.zsh` | Shell integration (`claude` wrapper + `ccp`) |
+| `proxy-alias.zsh` | Shell integration (`claude` wrapper + `ccp`) |
 | `docs/cache-analysis.md` | Cache strategy comparison (Gemini / OpenAI Chat / OpenAI Responses API) |
