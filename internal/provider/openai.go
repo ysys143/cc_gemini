@@ -689,11 +689,13 @@ func (o *OpenAIProvider) buildResponsesRequest(body map[string]json.RawMessage, 
 	}
 	req["instructions"] = strings.TrimSpace(instructions + "\n\n" + SystemInjection)
 
-	// generation params — Responses API uses max_output_tokens
-	if v, ok := body["max_tokens"]; ok {
-		var n int
-		if json.Unmarshal(v, &n) == nil {
-			req["max_output_tokens"] = n
+	// generation params — Responses API uses max_output_tokens (WHAM doesn't support it)
+	if o.oauthMgr == nil {
+		if v, ok := body["max_tokens"]; ok {
+			var n int
+			if json.Unmarshal(v, &n) == nil {
+				req["max_output_tokens"] = n
+			}
 		}
 	}
 	if v, ok := body["temperature"]; ok {
