@@ -150,9 +150,24 @@ Run this command and display the output as a markdown table with columns Model a
 $proxy_bin --models
 \`\`\`
 CMDEOF
+    cat > "$cmd_dir/switch.md" << 'SWITCHEOF'
+Tell the user to start a new session with the appropriate flag to switch the proxy model:
+
+```
+ccp           # claude-sonnet-4-6 (default, Max subscription)
+ccp -g        # gemini-3.1-pro-preview
+ccp -gl       # glm-5
+ccp -k        # kimi-k2.5
+ccp -q        # qwen3-coder-plus
+ccp -m        # MiniMax-M2.5
+ccp -o        # gpt-5.4 (OpenAI)
+```
+
+Model switching requires restarting the session because ANTHROPIC_MODEL is set at startup.
+SWITCHEOF
     # remove legacy flat file if present
     rm -f "$HOME/.claude/commands/ccp.md"
-    echo "[OK] /ccp:models installed -> $cmd_dir/models.md"
+    echo "[OK] /ccp:models and /ccp:switch installed -> $cmd_dir/"
     return 0
   fi
 
