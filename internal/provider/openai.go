@@ -34,15 +34,25 @@ func NewOpenAIWithOAuth(name, baseURL, apiKey, authFile string, models []string)
 	return p
 }
 
-// resolveAPIKey returns the best available credential.
-// Static API key takes priority — Codex OAuth tokens only have identity scopes
-// and cannot call the public OpenAI API endpoints.
+// resolveAPIKey returns the appropriate credential for the current endpoint.
+// OAuth token is used for the WHAM endpoint (chatgpt.com/backend-api/codex/responses).
+// Static API key is used for the public OpenAI API (api.openai.com).
 func (o *OpenAIProvider) resolveAPIKey() (string, error) {
+	if o.oauthMgr != nil {
+		// WHAM endpoint requires the OAuth access token
+		token, err := o.oauthMgr.Token()
+		if err == nil {
+			return token, nil
+		}
+		// OAuth failed — fall back to static key if available
+		if o.apiKey != "" {
+			log.Printf("oauth: falling back to OPENAI_API_KEY (%v)", err)
+			return o.apiKey, nil
+		}
+		return "", err
+	}
 	if o.apiKey != "" {
 		return o.apiKey, nil
-	}
-	if o.oauthMgr != nil {
-		return o.oauthMgr.Token()
 	}
 	return "", fmt.Errorf("no OpenAI credentials: set OPENAI_API_KEY env var")
 }
@@ -65,11 +75,10 @@ func (o *OpenAIProvider) Handle(w http.ResponseWriter, r *http.Request, rawBody 
 		json.Unmarshal(m, &claudeModel)
 	}
 
-	// OAuth-only (no static API key): try Responses API (ChatGPT subscription billing).
-	// NOTE: Codex OAuth tokens only grant openid/profile/email scopes and cannot call the
-	// public OpenAI API directly. This path requires an API key with api.responses.write scope.
-	// If OPENAI_API_KEY is set it takes priority and uses Chat Completions instead.
-	if o.oauthMgr != nil && o.apiKey == "" {
+	// OAuth users → WHAM endpoint (chatgpt.com/backend-api/codex/responses).
+	// Uses ChatGPT Plus/Pro subscription billing instead of API credits.
+	// If OPENAI_API_KEY is also set, API key takes priority via resolveAPIKey().
+	if o.oauthMgr != nil {
 		responsesBody := o.buildResponsesRequest(body, claudeModel)
 		if isStream {
 			return o.handleResponsesStream(w, r, responsesBody, claudeModel)
@@ -705,6 +714,7 @@ func (o *OpenAIProvider) buildResponsesRequest(body map[string]json.RawMessage, 
 	}
 
 	req["input"] = o.buildResponsesInput(body)
+	req["store"] = false // required by WHAM (chatgpt.com/backend-api/codex) endpoint
 	return req
 }
 
@@ -876,8 +886,15 @@ func (o *OpenAIProvider) assistantToResponsesInput(content interface{}) []interf
 	return out
 }
 
+func (o *OpenAIProvider) responsesURL() string {
+	if o.oauthMgr != nil {
+		return "https://chatgpt.com/backend-api/codex/responses"
+	}
+	return strings.TrimRight(o.baseURL, "/") + "/v1/responses"
+}
+
 func (o *OpenAIProvider) handleResponsesNonStream(w http.ResponseWriter, r *http.Request, reqBody map[string]interface{}, claudeModel string) error {
-	url := strings.TrimRight(o.baseURL, "/") + "/v1/responses"
+	url := o.responsesURL()
 	b, _ := json.Marshal(reqBody)
 	apiKey, err := o.resolveAPIKey()
 	if err != nil {
@@ -886,6 +903,11 @@ func (o *OpenAIProvider) handleResponsesNonStream(w http.ResponseWriter, r *http
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if o.oauthMgr != nil {
+		if accountID := o.oauthMgr.AccountID(); accountID != "" {
+			req.Header.Set("ChatGPT-Account-Id", accountID)
+		}
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -980,7 +1002,7 @@ func (o *OpenAIProvider) translateResponsesAPIResponse(resp map[string]interface
 
 func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Request, reqBody map[string]interface{}, claudeModel string) error {
 	reqBody["stream"] = true
-	url := strings.TrimRight(o.baseURL, "/") + "/v1/responses"
+	url := o.responsesURL()
 	b, _ := json.Marshal(reqBody)
 	apiKey, err := o.resolveAPIKey()
 	if err != nil {
@@ -989,6 +1011,11 @@ func (o *OpenAIProvider) handleResponsesStream(w http.ResponseWriter, r *http.Re
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
+	if o.oauthMgr != nil {
+		if accountID := o.oauthMgr.AccountID(); accountID != "" {
+			req.Header.Set("ChatGPT-Account-Id", accountID)
+		}
+	}
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

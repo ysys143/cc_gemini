@@ -46,6 +46,19 @@ func NewOAuthTokenManager(authFile string) *OAuthTokenManager {
 	return m
 }
 
+// AccountID extracts the chatgpt_account_id from the stored access token JWT.
+func (m *OAuthTokenManager) AccountID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	claims, err := jwtPayload(m.token)
+	if err != nil {
+		return ""
+	}
+	auth, _ := claims["https://api.openai.com/auth"].(map[string]interface{})
+	id, _ := auth["chatgpt_account_id"].(string)
+	return id
+}
+
 func (m *OAuthTokenManager) Token() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
