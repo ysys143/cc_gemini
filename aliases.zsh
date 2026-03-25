@@ -146,17 +146,13 @@ cccp() { ccp --continue --dangerously-skip-permissions "$@"; }
 # ── cc-models: 선택 가능한 모델 목록 ─────────────────────────────────────────
 # 프록시가 실행 중이어야 함 (ccp로 먼저 시작)
 cc-models() {
-  local port="${CC_PROXY_PORT:-9099}"
-  if ! curl -sf "http://localhost:${port}/health" > /dev/null 2>&1; then
-    echo "proxy not running. start with: ccp" >&2
-    return 1
-  fi
-  curl -sf "http://localhost:${port}/v1/models" | python3 -c "
-import sys, json
-data = json.load(sys.stdin).get('data', [])
-for m in data:
-    name = m.get('display_name', m.get('id',''))
-    print(f\"  {name}\")
+  local cfg="${_CC_PROXY_DIR:-$HOME/Documents/GitHub/cc_gemini}/providers.json"
+  python3 -c "
+import json
+providers = json.load(open('$cfg'))
+for p in providers:
+    for m in p.get('models', []):
+        print(f\"  {m}  ({p['name']})\")
 "
 }
 
