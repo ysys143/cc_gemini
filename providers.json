@@ -36,6 +36,7 @@
     "type": "openai",
     "base_url": "https://api.openai.com",
     "api_key_env": "OPENAI_API_KEY",
+    "auth_file": "~/.codex/auth.json",
     "models": ["gpt-4o", "gpt-4o-mini", "o3", "o4-mini"]
   }
 ]

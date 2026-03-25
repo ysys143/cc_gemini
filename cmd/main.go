@@ -34,8 +34,13 @@ func main() {
 			providers = append(providers, provider.NewPassthroughXAPIKey(pc.Name, pc.BaseURL, apiKey, pc.Models))
 			log.Printf("registered anthropic provider: %s (%d models)", pc.Name, len(pc.Models))
 		case "openai":
-			providers = append(providers, provider.NewOpenAI(pc.Name, pc.BaseURL, apiKey, pc.Models))
-			log.Printf("registered openai provider: %s (%d models)", pc.Name, len(pc.Models))
+			if pc.AuthFile != "" {
+				providers = append(providers, provider.NewOpenAIWithOAuth(pc.Name, pc.BaseURL, apiKey, pc.AuthFile, pc.Models))
+				log.Printf("registered openai provider (oauth): %s (%d models)", pc.Name, len(pc.Models))
+			} else {
+				providers = append(providers, provider.NewOpenAI(pc.Name, pc.BaseURL, apiKey, pc.Models))
+				log.Printf("registered openai provider: %s (%d models)", pc.Name, len(pc.Models))
+			}
 		default:
 			log.Printf("unknown provider type %q, skipping", pc.Type)
 		}

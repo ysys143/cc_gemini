@@ -13,16 +13,41 @@ import (
 	"time"
 )
 
-// OpenAIProvider translates Anthropic Messages API ↔ OpenAI Chat Completions API.
+// OpenAIProvider translates Anthropic Messages API <-> OpenAI Chat Completions API.
 type OpenAIProvider struct {
-	name    string
-	baseURL string
-	apiKey  string
-	models  []string
+	name     string
+	baseURL  string
+	apiKey   string // fallback static key
+	models   []string
+	oauthMgr *OAuthTokenManager // non-nil when auth_file is configured
 }
 
 func NewOpenAI(name, baseURL, apiKey string, models []string) *OpenAIProvider {
 	return &OpenAIProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models}
+}
+
+func NewOpenAIWithOAuth(name, baseURL, apiKey, authFile string, models []string) *OpenAIProvider {
+	p := &OpenAIProvider{name: name, baseURL: baseURL, apiKey: apiKey, models: models}
+	if authFile != "" {
+		p.oauthMgr = NewOAuthTokenManager(authFile)
+	}
+	return p
+}
+
+// resolveAPIKey returns the OAuth access token if available, else the static key.
+func (o *OpenAIProvider) resolveAPIKey() (string, error) {
+	if o.oauthMgr != nil {
+		token, err := o.oauthMgr.Token()
+		if err != nil {
+			if o.apiKey != "" {
+				log.Printf("oauth: falling back to OPENAI_API_KEY (%v)", err)
+				return o.apiKey, nil
+			}
+			return "", err
+		}
+		return token, nil
+	}
+	return o.apiKey, nil
 }
 
 func (o *OpenAIProvider) Name() string     { return o.name }
@@ -378,9 +403,13 @@ func (o *OpenAIProvider) translateResponse(oaiResp map[string]interface{}, claud
 func (o *OpenAIProvider) handleNonStream(w http.ResponseWriter, r *http.Request, oaiBody map[string]interface{}, claudeModel string) error {
 	url := strings.TrimRight(o.baseURL, "/") + "/v1/chat/completions"
 	b, _ := json.Marshal(oaiBody)
+	apiKey, err := o.resolveAPIKey()
+	if err != nil {
+		return err
+	}
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+o.apiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -414,9 +443,13 @@ func (o *OpenAIProvider) handleStream(w http.ResponseWriter, r *http.Request, oa
 
 	url := strings.TrimRight(o.baseURL, "/") + "/v1/chat/completions"
 	b, _ := json.Marshal(oaiBody)
+	apiKey, err := o.resolveAPIKey()
+	if err != nil {
+		return err
+	}
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+o.apiKey)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -13,6 +13,7 @@ type ProviderConfig struct {
 	Type      string   `json:"type"`
 	BaseURL   string   `json:"base_url"`
 	APIKeyEnv string   `json:"api_key_env"`
+	AuthFile  string   `json:"auth_file"` // optional: path to codex OAuth token file
 	Models    []string `json:"models"`
 }
 
