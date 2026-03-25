@@ -17,10 +17,11 @@ MODEL="${CC_MODEL:-gemini-3.1-pro-preview}"
 BINARY="$SCRIPT_DIR/claude-code-proxy"
 LOG="/tmp/claude-code-proxy.log"
 
-# 바이너리 없으면 빌드
-if [[ ! -f "$BINARY" ]]; then
+# 소스보다 바이너리가 오래됐거나 없으면 빌드
+_NEWEST_SRC=$(find "$SCRIPT_DIR/cmd" "$SCRIPT_DIR/internal" -name "*.go" -newer "$BINARY" 2>/dev/null | head -1)
+if [[ ! -f "$BINARY" || -n "$_NEWEST_SRC" ]]; then
   echo "building claude-code-proxy..." >&2
-  go build -o "$BINARY" "$SCRIPT_DIR/cmd/main.go" || { echo "build failed" >&2; exit 1; }
+  (cd "$SCRIPT_DIR" && go build -o "$BINARY" ./cmd/main.go) || { echo "build failed" >&2; exit 1; }
 fi
 
 # API 키 로드
