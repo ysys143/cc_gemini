@@ -6,7 +6,6 @@ import (
 	"cc-proxy/internal/provider"
 	"cc-proxy/internal/scrub"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -86,6 +85,43 @@ func (r *Router) health(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+// hudFriendlyName returns a short display name suitable for the HUD status bar.
+// claude-dashboard's shortenModelName only recognises opus/sonnet/haiku/claude,
+// so non-Claude models need to be pre-shortened here.
+func hudFriendlyName(model string) string {
+	m := strings.ToLower(model)
+	switch {
+	case strings.HasPrefix(m, "gemini"):
+		switch {
+		case strings.Contains(m, "flash-lite"):
+			return "Gemini Flash Lite"
+		case strings.Contains(m, "flash"):
+			return "Gemini Flash"
+		case strings.Contains(m, "pro"):
+			return "Gemini Pro"
+		default:
+			return "Gemini"
+		}
+	case strings.HasPrefix(m, "gpt"):
+		// gpt-5.4 → GPT-5.4
+		return "GPT" + model[3:]
+	case strings.HasPrefix(m, "glm"):
+		return "GLM" + model[3:]
+	case strings.HasPrefix(m, "kimi"):
+		return "Kimi"
+	case strings.HasPrefix(m, "qwen"):
+		if strings.Contains(m, "coder") {
+			return "Qwen Coder"
+		}
+		return "Qwen"
+	case strings.HasPrefix(m, "minimax"):
+		return "MiniMax"
+	default:
+		// Claude models: return as-is so shortenModelName can do its job
+		return model
+	}
+}
+
 func (r *Router) listModels(w http.ResponseWriter, _ *http.Request) {
 	var data []map[string]interface{}
 	for _, p := range r.providers {
@@ -93,7 +129,7 @@ func (r *Router) listModels(w http.ResponseWriter, _ *http.Request) {
 			data = append(data, map[string]interface{}{
 				"type":         "model",
 				"id":           m,
-				"display_name": fmt.Sprintf("%s (%s)", m, p.Name()),
+				"display_name": hudFriendlyName(m),
 				"created_at":   "2025-01-01T00:00:00Z",
 			})
 		}
