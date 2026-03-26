@@ -124,6 +124,40 @@ ccp sessions               # list all sessions with dump counts
 ccp analyze <session-id>   # open session analysis in browser
 ```
 
+## Secret Scrubbing
+
+The proxy automatically redacts API keys and tokens from request bodies before forwarding to the model, and restores them in responses before returning to the client.
+
+```
+Request:  "my key is AIzaSy-abc123..."  →  "my key is {{GEMINI_API_KEY}}"  →  Gemini
+Response: "use {{GEMINI_API_KEY}} here" →  "use AIzaSy-abc123... here"     →  Claude Code
+```
+
+This means the AI model never sees your real secrets, even when editing `.env` files or pasting keys in conversation.
+
+### What gets registered automatically
+
+At startup, the proxy registers secrets from three sources:
+
+1. **Provider keys** — `api_key_env` values from each provider in `config.json`
+2. **Auth files** — string tokens found in `auth_file` (e.g. `~/.codex/auth.json`)
+3. **Env var scan** — all environment variables whose names end with `_KEY`, `_TOKEN`, `_SECRET`, `_PASSWORD`, or `_CREDENTIAL` (values shorter than 16 chars are skipped)
+
+```
+scrub: registered 40 secret(s)
+```
+
+### Add extra secrets
+
+```bash
+# Register additional env vars by name (comma-separated)
+CC_PROXY_SCRUB_ENVS=MY_GITHUB_TOKEN,SLACK_WEBHOOK ccp -g
+```
+
+### Placeholder format
+
+Each secret is replaced with `{{ENV_VAR_NAME}}`. The placeholder is stable across the request/response round-trip, so the model can reference it naturally in generated code.
+
 ## Request Dump & Analysis
 
 Capture all API request/response traffic for debugging and analysis.
@@ -238,6 +272,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 | `CC_MODEL` | `claude-sonnet-4-6` | Default model |
 | `GEMINI_CACHE_TTL` | `3600` | Gemini cache TTL (seconds) |
 | `GEMINI_CACHE_MIN_CHARS` | `50000` | Min chars for Gemini caching |
+| `CC_PROXY_SCRUB_ENVS` | _(empty)_ | Comma-separated extra env var names to register for scrubbing |
 
 ## Files
 
@@ -255,6 +290,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 | `internal/provider/openai_auth.go` | OAuth token manager (codex auth) |
 | `internal/provider/passthrough.go` | Passthrough for Anthropic-compatible APIs |
 | `internal/router/router.go` | Model routing + session extraction |
+| `internal/scrub/scrub.go` | Secret registry — scrub/restore API keys in request/response bodies |
 | `providers.json` | Provider/model configuration (source copy) |
 | `claude-code-proxy.sh` | Launcher — builds, starts proxy, runs claude |
 | `proxy-alias.zsh` | Shell integration (`claude` + `ccp` + `cccp`) |
