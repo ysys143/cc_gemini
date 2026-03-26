@@ -94,11 +94,17 @@ else
   echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
 fi
 
-echo "session: $SESSION_ID" >&2
+echo "session: $SESSION_ID  model: $MODEL" >&2
 
-# Claude Code 실행 — API key에 세션 ID를 인코딩
+# 세션 파일에 초기 모델 기록 — 프록시가 라우팅 기준으로 사용
+SESSION_DIR="$CCP_HOME/sessions/$SESSION_ID"
+mkdir -p "$SESSION_DIR"
+echo "$MODEL" > "$SESSION_DIR/model"
+
+# Claude Code 실행 — ANTHROPIC_MODEL을 설정하지 않음으로써
+# Claude Code가 응답의 model 필드를 HUD에 반영할 수 있게 한다.
+# 모델 라우팅은 세션 파일로 프록시가 처리한다.
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
 ANTHROPIC_API_KEY="ccp:${SESSION_ID}" \
-ANTHROPIC_MODEL="$MODEL" \
 CCP_SESSION="$SESSION_ID" \
 command claude "$@"
