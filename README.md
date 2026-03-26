@@ -1,10 +1,29 @@
 # claude-code-proxy
 
-Multi-provider proxy for Claude Code. Routes Anthropic Messages API requests to Gemini, GLM, Alibaba DashScope, OpenAI, or native Anthropic — selected by model name.
+Claude Code를 다양한 AI 공급자와 연결하는 로컬 프록시. Claude Code는 항상 Anthropic Messages API로 요청을 보내고, 프록시가 모델 이름을 보고 적절한 공급자로 라우팅한다.
 
 ```
-Claude Code → Anthropic Messages API → claude-code-proxy → Gemini / GLM / Alibaba / OpenAI / Anthropic
+Claude Code
+    │  Anthropic Messages API (localhost:9099)
+    ▼
+claude-code-proxy
+    ├── gemini    → Google Gemini API        (프로토콜 변환 + Context Caching)
+    ├── openai    → OpenAI API               (프로토콜 변환 + OAuth 자동 갱신)
+    ├── passthrough → Anthropic-compatible   (GLM, Alibaba DashScope 등)
+    └── anthropic → Anthropic API            (직접 포워드)
 ```
+
+## 핵심 기능
+
+| 기능 | 설명 |
+|------|------|
+| **Multi-provider 라우팅** | 모델 이름으로 자동 라우팅. 정확히 일치하지 않아도 fuzzy match |
+| **Secret Scrubbing** | 요청 body의 API key를 placeholder로 치환 후 전송, 응답에서 복원 |
+| **Context Caching** | Gemini explicit cache / OpenAI 자동 prefix cache |
+| **Per-session 모델 오버라이드** | 세션별로 모델을 독립적으로 변경 (`/ccp:use`) |
+| **요청/응답 덤프** | 전체 트래픽 캡처 + HTML 뷰어 자동 생성 |
+| **OAuth 자동 갱신** | OpenAI Codex OAuth 토큰 자동 refresh |
+| **쉘 플래그 통합** | `-g`, `-gl`, `-k` 등 단일 플래그로 공급자 전환 |
 
 ## Providers
 
