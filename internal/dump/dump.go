@@ -26,14 +26,25 @@ func init() {
 func Enabled() bool { return enabled }
 
 // ExtractSessionID extracts the session ID from the x-api-key header.
-// Format: "ccp:{session-id}" → returns session-id.
-// Falls back to "_default" if no ccp: prefix found.
+// New format:    "sk-ant-api03-ccp-{session-id}-{padding}" → returns session-id.
+// Legacy format: "ccp:{session-id}"                        → returns session-id.
+// Falls back to "_default" if no ccp prefix found.
 func ExtractSessionID(r *http.Request) string {
 	key := r.Header.Get("X-Api-Key")
 	if key == "" {
 		key = r.Header.Get("Authorization")
 		key = strings.TrimPrefix(key, "Bearer ")
 	}
+	// New format: sk-ant-api03-ccp-{SESSION_ID}-{padding}
+	const newPrefix = "sk-ant-api03-ccp-"
+	if strings.HasPrefix(key, newPrefix) {
+		rest := key[len(newPrefix):]
+		if idx := strings.Index(rest, "-"); idx > 0 {
+			return rest[:idx]
+		}
+		return rest
+	}
+	// Legacy format: ccp:{session-id}
 	if strings.HasPrefix(key, "ccp:") {
 		return key[4:]
 	}

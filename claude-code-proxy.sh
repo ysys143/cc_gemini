@@ -105,6 +105,6 @@ echo "$MODEL" > "$SESSION_DIR/model"
 # Claude Code가 응답의 model 필드를 HUD에 반영할 수 있게 한다.
 # 모델 라우팅은 세션 파일로 프록시가 처리한다.
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
-ANTHROPIC_API_KEY="ccp:${SESSION_ID}" \
+ANTHROPIC_API_KEY="sk-ant-api03-ccp-${SESSION_ID}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
 CCP_SESSION="$SESSION_ID" \
 command claude "$@"
