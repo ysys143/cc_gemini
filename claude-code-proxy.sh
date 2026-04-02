@@ -126,5 +126,6 @@ echo "$MODEL" > "$SESSION_DIR/model"
 # Launch real claude with proxy env
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
 ANTHROPIC_API_KEY="sk-ant-api03-ccp-${SESSION_ID}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
+ANTHROPIC_MODEL="$MODEL" \
 CCP_SESSION="$SESSION_ID" \
 "$REAL_CLAUDE" "${PASS_ARGS[@]}"
