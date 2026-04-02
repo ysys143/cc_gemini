@@ -53,21 +53,52 @@ func main() {
 				fmt.Printf("config: %s → %s\n", src, ccpCfg)
 			}
 		}
-		// Install claude wrapper: symlink claude-code-proxy.sh → ~/.ccp/bin/claude
+		// Install launcher: symlink claude-code-proxy.sh → ~/.ccp/bin/claude-code-proxy
 		wrapperSrc := filepath.Join(sourceDir, "claude-code-proxy.sh")
-		wrapperDst := filepath.Join(ccp.BinDir(), "claude")
+		wrapperDst := filepath.Join(ccp.BinDir(), "claude-code-proxy")
 		if _, err := os.Stat(wrapperSrc); err == nil {
 			os.Chmod(wrapperSrc, 0755)
 			os.Remove(wrapperDst)
 			if err := os.Symlink(wrapperSrc, wrapperDst); err != nil {
-				fmt.Printf("warning: could not install claude wrapper: %v\n", err)
+				fmt.Printf("warning: could not install launcher: %v\n", err)
 			} else {
-				fmt.Printf("claude wrapper: %s → %s\n", wrapperDst, wrapperSrc)
-				fmt.Printf("add to PATH: export PATH=\"$HOME/.ccp/bin:$PATH\"\n")
+				fmt.Printf("launcher: %s → %s\n", wrapperDst, wrapperSrc)
 			}
+		}
+		// Remove old claude symlink if present
+		oldClaude := filepath.Join(ccp.BinDir(), "claude")
+		if _, err := os.Lstat(oldClaude); err == nil {
+			os.Remove(oldClaude)
+			fmt.Printf("removed: %s\n", oldClaude)
 		}
 		fmt.Printf("initialized %s\n", ccp.Home())
 		return
+	}
+
+	// --info-for <model-name>: output provider type, base_url, api_key_env for a given model
+	if len(os.Args) > 1 && os.Args[1] == "--info-for" {
+		if len(os.Args) < 3 {
+			fmt.Fprintln(os.Stderr, "usage: --info-for <model-name>")
+			os.Exit(1)
+		}
+		modelName := os.Args[2]
+		cfg, err := config.Load()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "config: %v\n", err)
+			os.Exit(1)
+		}
+		for _, pc := range cfg.Providers {
+			for _, m := range pc.Models {
+				if m == modelName {
+					fmt.Printf("CCP_TYPE=%s\n", pc.Type)
+					fmt.Printf("CCP_BASE_URL=%s\n", pc.BaseURL)
+					fmt.Printf("CCP_KEY_ENV=%s\n", pc.APIKeyEnv)
+					return
+				}
+			}
+		}
+		fmt.Printf("CCP_TYPE=unknown\n")
+		os.Exit(1)
 	}
 
 	if len(os.Args) > 1 && os.Args[1] == "--model-for" {
