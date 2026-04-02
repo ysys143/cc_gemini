@@ -145,6 +145,7 @@ func (g *GeminiProvider) resolveModel(m string) string {
 var unsupportedSchemaKeys = map[string]bool{
 	"$schema": true, "additionalProperties": true, "$id": true,
 	"default": true, "examples": true,
+	"exclusiveMinimum": true, "exclusiveMaximum": true,
 }
 
 func cleanSchema(v interface{}) interface{} {
