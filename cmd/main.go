@@ -53,6 +53,19 @@ func main() {
 				fmt.Printf("config: %s → %s\n", src, ccpCfg)
 			}
 		}
+		// Install claude wrapper: symlink claude-code-proxy.sh → ~/.ccp/bin/claude
+		wrapperSrc := filepath.Join(sourceDir, "claude-code-proxy.sh")
+		wrapperDst := filepath.Join(ccp.BinDir(), "claude")
+		if _, err := os.Stat(wrapperSrc); err == nil {
+			os.Chmod(wrapperSrc, 0755)
+			os.Remove(wrapperDst)
+			if err := os.Symlink(wrapperSrc, wrapperDst); err != nil {
+				fmt.Printf("warning: could not install claude wrapper: %v\n", err)
+			} else {
+				fmt.Printf("claude wrapper: %s → %s\n", wrapperDst, wrapperSrc)
+				fmt.Printf("add to PATH: export PATH=\"$HOME/.ccp/bin:$PATH\"\n")
+			}
+		}
 		fmt.Printf("initialized %s\n", ccp.Home())
 		return
 	}

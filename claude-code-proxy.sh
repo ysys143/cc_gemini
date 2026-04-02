@@ -1,62 +1,84 @@
 #!/usr/bin/env bash
-# claude-code-proxy: 다중 provider 프록시 경유 Claude Code 실행
+# claude wrapper: starts proxy, resolves model flags, calls real claude
+#
+# Install once:
+#   ./claude-code-proxy.sh --init   (or: claude-code-proxy --init)
+#   echo 'export PATH="$HOME/.ccp/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 #
 # Usage:
-#   ./claude-code-proxy.sh                              # interactive, default model
-#   CC_MODEL=glm-5 ./claude-code-proxy.sh              # GLM 모델 사용
-#   CC_MODEL=kimi-k2.5 ./claude-code-proxy.sh -p "..."
-#   CC_PROXY_PORT=9099 ./claude-code-proxy.sh
-#
-# 환경변수:
-#   CC_MODEL        사용할 모델명 (providers.json에 정의된 것)
-#   CC_PROXY_PORT   프록시 포트 (기본: 9099)
+#   claude              # default (CC_MODEL or claude-sonnet-4-6)
+#   claude -g           # gemini-3.1-pro-preview
+#   claude -o           # gpt-5.4
+#   claude -k           # kimi-k2.5
+#   claude -gl          # glm-5
+#   claude -q           # qwen3.5-coder
+#   (all flags defined in ~/.ccp/config.json providers[].flags)
 
 CCP_HOME="${CCP_HOME:-$HOME/.ccp}"
 PROXY_PORT="${CC_PROXY_PORT:-9099}"
-MODEL="${CC_MODEL:-claude-sonnet-4-6}"
 BINARY="$CCP_HOME/bin/claude-code-proxy"
 LOG_DIR="$CCP_HOME/logs"
 LOG="$LOG_DIR/proxy.log"
 
-# Ensure directories exist
-mkdir -p "$LOG_DIR"
+# Find real claude: skip this wrapper's own directory
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REAL_CLAUDE=""
+while IFS= read -r dir; do
+    [[ "$dir" == "$SELF_DIR" ]] && continue
+    [[ -x "$dir/claude" ]] && REAL_CLAUDE="$dir/claude" && break
+done < <(echo "$PATH" | tr ':' '\n')
 
-# 소스보다 바이너리가 오래됐거나 없으면 빌드
+if [[ -z "$REAL_CLAUDE" ]]; then
+    echo "error: could not find real claude binary. Is Claude Code installed?" >&2
+    exit 1
+fi
+
+# Auto-build binary if source is stale
 SOURCE_DIR=""
-if [[ -f "$CCP_HOME/source" ]]; then
-  SOURCE_DIR="$(cat "$CCP_HOME/source")"
-fi
-
-# Fallback: script directory (for pre-init usage)
+[[ -f "$CCP_HOME/source" ]] && SOURCE_DIR="$(cat "$CCP_HOME/source")"
 if [[ -z "$SOURCE_DIR" || ! -d "$SOURCE_DIR" ]]; then
-  SOURCE_DIR="$(cd "$(dirname "$0")" && pwd)"
+    SOURCE_DIR="$(cd "$SELF_DIR" && pwd)"
 fi
 
-_NEWEST_SRC=$(find "$SOURCE_DIR/cmd" "$SOURCE_DIR/internal" -name "*.go" -newer "$BINARY" 2>/dev/null | head -1)
-if [[ ! -f "$BINARY" || -n "$_NEWEST_SRC" ]]; then
-  echo "building claude-code-proxy..." >&2
-  mkdir -p "$CCP_HOME/bin"
-  _VERSION=$(cd "$SOURCE_DIR" && git describe --tags --always 2>/dev/null || echo "dev")
-  _COMMIT=$(cd "$SOURCE_DIR" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-  (cd "$SOURCE_DIR" && go build -ldflags "-X main.Version=$_VERSION -X main.GitCommit=$_COMMIT" -o "$BINARY" ./cmd/main.go) || { echo "build failed" >&2; exit 1; }
+if [[ -d "$SOURCE_DIR/cmd" ]]; then
+    _NEWEST_SRC=$(find "$SOURCE_DIR/cmd" "$SOURCE_DIR/internal" -name "*.go" -newer "$BINARY" 2>/dev/null | head -1)
+    if [[ ! -f "$BINARY" || -n "$_NEWEST_SRC" ]]; then
+        echo "building claude-code-proxy..." >&2
+        mkdir -p "$CCP_HOME/bin"
+        _VERSION=$(cd "$SOURCE_DIR" && git describe --tags --always 2>/dev/null || echo "dev")
+        _COMMIT=$(cd "$SOURCE_DIR" && git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+        (cd "$SOURCE_DIR" && go build -ldflags "-X main.Version=$_VERSION -X main.GitCommit=$_COMMIT" -o "$BINARY" ./cmd/main.go) || { echo "build failed" >&2; exit 1; }
+    fi
 fi
 
-# API 키 로드
-# API 키 로드: CCP_ENV_FILE → ~/.ccp/env
+# Load env file
 _CCP_ENV="${CCP_ENV_FILE:-$CCP_HOME/.env}"
-if [[ -f "$_CCP_ENV" ]]; then
-  set -a; source "$_CCP_ENV"; set +a
-fi
+[[ -f "$_CCP_ENV" ]] && { set -a; source "$_CCP_ENV"; set +a; }
 
-# 세션 ID 생성
+# Parse model flags: strip known short flags (-g, -o, -k, etc.), pass rest through
+MODEL="${CC_MODEL:-}"
+PASS_ARGS=()
+for arg in "$@"; do
+    if [[ "$arg" =~ ^-[a-zA-Z][a-zA-Z0-9]*$ ]]; then
+        flag="${arg#-}"
+        resolved=$("$BINARY" --model-for "$flag" 2>/dev/null)
+        if [[ -n "$resolved" ]]; then
+            MODEL="$resolved"
+            continue
+        fi
+    fi
+    PASS_ARGS+=("$arg")
+done
+MODEL="${MODEL:-claude-sonnet-4-6}"
+
+# Session ID
 SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]' | cut -c1-8)
 
-# python fcntl로 동시 시작 방지 (macOS/Linux 호환)
+# Start proxy (with lock to prevent race on concurrent launches)
+mkdir -p "$LOG_DIR"
 LOCKFILE="/tmp/claude-code-proxy-${PROXY_PORT}.lock"
-PROXY_PID=""
-
 PROXY_PID=$(python3 - <<PYEOF
-import fcntl, subprocess, time, sys, urllib.request
+import fcntl, subprocess, time, urllib.request
 
 lockfile = open("$LOCKFILE", "w")
 fcntl.flock(lockfile, fcntl.LOCK_EX)
@@ -69,7 +91,7 @@ def healthy():
         return False
 
 if healthy():
-    print("", end="")  # 재활용: PID 없음
+    print("", end="")
 else:
     proc = subprocess.Popen(
         ["$BINARY"],
@@ -80,31 +102,29 @@ else:
         time.sleep(0.3)
         if healthy():
             break
-    print(proc.pid, end="")  # 직접 시작: PID 반환
+    print(proc.pid, end="")
 
 fcntl.flock(lockfile, fcntl.LOCK_UN)
 PYEOF
 )
 
 if [[ -n "$PROXY_PID" ]]; then
-  echo "claude-code-proxy started (pid=$PROXY_PID) on :${PROXY_PORT}" >&2
-  cleanup() { kill "$PROXY_PID" 2>/dev/null; }
-  trap cleanup EXIT INT TERM
+    echo "claude-code-proxy started (pid=$PROXY_PID) on :${PROXY_PORT}" >&2
+    cleanup() { kill "$PROXY_PID" 2>/dev/null; }
+    trap cleanup EXIT INT TERM
 else
-  echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
+    echo "claude-code-proxy already running on :${PROXY_PORT}" >&2
 fi
 
 echo "session: $SESSION_ID  model: $MODEL" >&2
 
-# 세션 파일에 초기 모델 기록 — 프록시가 라우팅 기준으로 사용
+# Write session model file for proxy routing
 SESSION_DIR="$CCP_HOME/sessions/$SESSION_ID"
 mkdir -p "$SESSION_DIR"
 echo "$MODEL" > "$SESSION_DIR/model"
 
-# Claude Code 실행 — ANTHROPIC_MODEL을 설정하지 않음으로써
-# Claude Code가 응답의 model 필드를 HUD에 반영할 수 있게 한다.
-# 모델 라우팅은 세션 파일로 프록시가 처리한다.
+# Launch real claude with proxy env
 ANTHROPIC_BASE_URL="http://localhost:${PROXY_PORT}" \
 ANTHROPIC_API_KEY="sk-ant-api03-ccp-${SESSION_ID}-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
 CCP_SESSION="$SESSION_ID" \
-command claude "$@"
+"$REAL_CLAUDE" "${PASS_ARGS[@]}"
