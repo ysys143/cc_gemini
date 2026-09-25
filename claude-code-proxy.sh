@@ -34,6 +34,8 @@ if [[ -n "$SOURCE_DIR" && -d "$SOURCE_DIR/cmd" ]]; then
 fi
 
 # Load env file
+_APIKEY_ENV="$HOME/.oh-my-zsh/custom/apikey.env"
+[[ -f "$_APIKEY_ENV" ]] && { set -a; source "$_APIKEY_ENV"; set +a; }
 _CCP_ENV="${CCP_ENV_FILE:-$CCP_HOME/.env}"
 [[ -f "$_CCP_ENV" ]] && { set -a; source "$_CCP_ENV"; set +a; }
 
@@ -45,8 +47,16 @@ if [[ -z "$MODEL" ]]; then
     exit $?
 fi
 
+# Tell Claude Code to use its 1M context behavior for models that support it.
+case "${MODEL%\[1m\]}" in
+    gemini-3.8-flash|gemini-3.1-pro-preview|gemini-3.1-flash-lite-preview|gemini-3-flash-preview|qwen3-coder-plus|qwen3.5-plus|claude-opus-4-6|claude-sonnet-4-6|gpt-5.4|deepseek-flash|deepseek/deepseek-v4.1-flash)
+        MODEL="${MODEL%\[1m\]}[1m]"
+        ;;
+esac
+BASE_MODEL="${MODEL%\[1m\]}"
+
 # Query provider info for this model
-eval "$("$BINARY" --info-for "$MODEL" 2>/dev/null)"
+eval "$("$BINARY" --info-for "$BASE_MODEL" 2>/dev/null)"
 # Sets: CCP_TYPE, CCP_BASE_URL, CCP_KEY_ENV
 
 case "$CCP_TYPE" in
@@ -54,7 +64,7 @@ case "$CCP_TYPE" in
         # Needs local proxy for Anthropic↔provider format translation
         SESSION_ID=$(uuidgen | tr '[:upper:]' '[:lower:]' | cut -c1-8)
         mkdir -p "$LOG_DIR" "$CCP_HOME/sessions/$SESSION_ID"
-        echo "$MODEL" > "$CCP_HOME/sessions/$SESSION_ID/model"
+        echo "$BASE_MODEL" > "$CCP_HOME/sessions/$SESSION_ID/model"
 
         LOCKFILE="/tmp/claude-code-proxy-${PROXY_PORT}.lock"
         PROXY_PID=$(python3 - <<PYEOF
@@ -108,6 +118,6 @@ PYEOF
 
     *)
         # Anthropic or unknown: run real claude as-is
-        command claude "$@"
+        ANTHROPIC_MODEL="$MODEL" command claude "$@"
         ;;
 esac

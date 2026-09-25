@@ -29,11 +29,13 @@ claude-code-proxy
 
 | Provider | Type | Models |
 |----------|------|--------|
-| Google Gemini | `gemini` | `gemini-3.1-pro-preview`, `gemini-3.1-flash-lite-preview`, `gemini-3-flash-preview` |
+| Google Gemini | `gemini` | `gemini-3.8-flash`, `gemini-3.1-pro-preview`, `gemini-3.1-flash-lite-preview`, `gemini-3-flash-preview` |
 | GLM (z.ai) | `passthrough` | `glm-5`, `glm-4.7` |
 | Alibaba DashScope | `passthrough` | `kimi-k2.5`, `qwen3-coder-plus`, `MiniMax-M2.5` |
 | Anthropic | `anthropic` | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5` |
 | OpenAI | `openai` | `gpt-5.4`, `gpt-5.3-codex` |
+| OpenRouter | `passthrough` | `deepseek/deepseek-v4.1-flash` |
+| DeepSeek API | `passthrough` | `deepseek-flash` |
 
 Edit `~/.ccp/config.json` (or `providers.json`) to add or remove providers/models.
 
@@ -44,8 +46,10 @@ Edit `~/.ccp/config.json` (or `providers.json`) to add or remove providers/model
 Set the keys for providers you want to use:
 
 ```bash
-# ~/.oh-my-zsh/custom/apikey.env  (or any env file sourced at shell init)
+# ~/.oh-my-zsh/custom/apikey.env (claude-code-proxy.sh loads this automatically)
 export GEMINI_API_KEY=...
+export OPENROUTER_API_KEY=...
+export DEEPSEEK_API_KEY=...
 export ZHIPU_API_KEY=...
 export ALIBABA_API_KEY=...
 export ANTHROPIC_API_KEY=...
@@ -94,7 +98,7 @@ Slash commands (`/ccp:models`, `/ccp:switch`, `/ccp:use`) are installed to `~/.c
 
 ```zsh
 claude                    # Anthropic Max (direct, no proxy)
-claude -g                 # Google Gemini
+claude -g                 # Gemini 3.8 Flash
 claude -gl                # GLM
 claude -k                 # Kimi (Alibaba)
 claude -q                 # Qwen3 Coder Plus
@@ -118,6 +122,8 @@ claude -g -p "prompt"     # Gemini headless
 ```zsh
 ccp                       # default model (interactive)
 ccp -g                    # gemini
+ccp -ds                   # DeepSeek V4.1 Flash via OpenRouter
+ccp -d                    # DeepSeek Flash via DeepSeek API
 ccp -gl                   # glm-5
 ccp -k                    # kimi-k2.5
 ccp -q                    # qwen3-coder-plus
@@ -260,7 +266,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
     "type": "gemini",
     "base_url": "https://generativelanguage.googleapis.com/v1beta",
     "api_key_env": "GEMINI_API_KEY",
-    "models": ["gemini-3.1-pro-preview"]
+    "models": ["gemini-3.8-flash"]
   },
   {
     "name": "openai",
@@ -278,7 +284,7 @@ If `~/.codex/auth.json` exists (created by `@openai/codex`), the proxy uses its 
 | `type` | `gemini` \| `passthrough` \| `anthropic` \| `openai` |
 | `api_key_env` | Env var name for the API key |
 | `auth_file` | (OpenAI only) Path to codex OAuth file |
-| `flags` | Short flag aliases (e.g., `{"g": "gemini-3.1-pro-preview"}`) |
+| `flags` | Short flag aliases (e.g., `{"g": "gemini-3.8-flash"}`) |
 
 ## Environment Variables
 

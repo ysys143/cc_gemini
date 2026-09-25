@@ -174,6 +174,19 @@ func (r *Router) messages(w http.ResponseWriter, req *http.Request) {
 	}
 
 	resolvedModel := peek.Model
+	// [1m] is a Claude Code context-window hint, not part of the upstream
+	// provider model ID.
+	if strings.HasSuffix(peek.Model, "[1m]") {
+		peek.Model = strings.TrimSuffix(peek.Model, "[1m]")
+		resolvedModel = peek.Model
+		var m map[string]interface{}
+		if json.Unmarshal(body, &m) == nil {
+			m["model"] = peek.Model
+			if b, err := json.Marshal(m); err == nil {
+				body = b
+			}
+		}
+	}
 	p, ok := r.modelIndex[peek.Model]
 	if !ok {
 		bestScore, bestKey := -1, ""

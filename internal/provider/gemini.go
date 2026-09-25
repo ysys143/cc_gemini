@@ -145,6 +145,7 @@ func (g *GeminiProvider) resolveModel(m string) string {
 var unsupportedSchemaKeys = map[string]bool{
 	"$schema": true, "additionalProperties": true, "$id": true,
 	"default": true, "examples": true,
+	"propertyNames": true, "const": true,
 	"exclusiveMinimum": true, "exclusiveMaximum": true,
 }
 
@@ -637,7 +638,7 @@ func (g *GeminiProvider) handleStream(w http.ResponseWriter, r *http.Request, mo
 		w.Write(sse("content_block_stop", map[string]interface{}{"type": "content_block_stop", "index": 0}))
 	}
 	w.Write(sse("message_delta", map[string]interface{}{
-		"type": "message_delta",
+		"type":  "message_delta",
 		"delta": map[string]interface{}{"stop_reason": stopReason, "stop_sequence": nil},
 		"usage": map[string]interface{}{
 			"output_tokens":           outputTokens,
@@ -759,9 +760,9 @@ func (g *GeminiProvider) writeNonStreamResponse(w http.ResponseWriter, resp *htt
 		"stop_reason":   stopReason,
 		"stop_sequence": nil,
 		"usage": map[string]interface{}{
-			"input_tokens":            getInt(usage, "promptTokenCount"),
-			"output_tokens":           getInt(usage, "candidatesTokenCount"),
-			"cache_read_input_tokens": getInt(usage, "cachedContentTokenCount"),
+			"input_tokens":                getInt(usage, "promptTokenCount"),
+			"output_tokens":               getInt(usage, "candidatesTokenCount"),
+			"cache_read_input_tokens":     getInt(usage, "cachedContentTokenCount"),
 			"cache_creation_input_tokens": 0,
 		},
 	}

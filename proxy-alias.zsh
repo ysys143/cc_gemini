@@ -40,7 +40,7 @@ claude() {
       --yolo) args+=("--dangerously-skip-permissions") ;;
       -y) args+=("--dangerously-skip-permissions") ;;
       -c) args+=("--continue") ;;
-      -g) proxy_model="gemini-3.1-pro-preview" ;;
+      -g) proxy_model="gemini-3.8-flash" ;;
       -*)
         local resolved
         resolved=$("$_CCP_BIN" --model-for "${arg#-}" 2>/dev/null)
@@ -53,7 +53,7 @@ claude() {
             case "$ch" in
               y) args+=("--dangerously-skip-permissions") ;;
               c) args+=("--continue") ;;
-              g) proxy_model="gemini-3.1-pro-preview" ;;
+              g) proxy_model="gemini-3.8-flash" ;;
               1|2|3|n) ;;
               *)
                 local r
@@ -132,7 +132,7 @@ Tell the user to start a new session with the appropriate flag to switch the pro
 
 ```
 ccp           # claude-sonnet-4-6 (default, Max subscription)
-ccp -g        # gemini-3.1-pro-preview
+ccp -g        # gemini-3.8-flash
 ccp -gl       # glm-5
 ccp -k        # kimi-k2.5
 ccp -q        # qwen3-coder-plus
@@ -243,7 +243,7 @@ cc-proxy-stop() {
 }
 
 # ── Legacy aliases ────────────────────────────────────────────────────────
-claude-gemini()  { CC_MODEL="gemini-3.1-pro-preview" claude-code-proxy "$@"; }
+claude-gemini()  { CC_MODEL="gemini-3.8-flash" claude-code-proxy "$@"; }
 claude-glm()     { CC_MODEL="glm-5"                  claude-code-proxy "$@"; }
 claude-alibaba() {
   local model="${1:-kimi-k2.5}"; shift 2>/dev/null || true
